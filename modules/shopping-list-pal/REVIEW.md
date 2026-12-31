@@ -12,4 +12,4 @@ Review whether dictation should add an item directly or whether to remove the in
 
 ## Ideas
 
-No separate ideas recorded yet.
+- [Prices, spending and receipt scanning](docs/prices-and-spending-plan.md): phased design for manual spending, price history and reviewed receipt imports.
