@@ -28,6 +28,15 @@ Scanning is deliberately left for later. It needs:
 
 See [the plan](docs/prices-and-spending-plan.md#phase-3-receipt-scanning).
 
+### Pack sizes in price comparisons: consider in future
+
+Not needed at first. Products sold by the pack are compared per pack. If the same name and variant covers different pack sizes, such as a 4-pack and a 6-pack, the up/down comparison can be misleading. Ways to fix this or correct the data later:
+
+- record the pack size and its unit (for example 6 × 330 ml, or 500 g), so prices can be compared per unit;
+- warn when a new price differs a lot from the last one, in case the pack size changed;
+- let people edit past purchase rows to correct the pack size or quantity;
+- let people merge or split products that were named inconsistently.
+
 ## Ideas
 
 - [Prices, spending and receipt scanning](docs/prices-and-spending-plan.md): phased design for manual spending, price history and reviewed receipt imports.
