@@ -19,10 +19,20 @@ export function backend(db: SupabaseClient) {
   };
   return {
     snapshot: () => call<Snapshot>('todo_snapshot'),
-    save: (task: string | null, details: TaskDetails) => call<string>('todo_save_task', {
-      p_task: task, p_personal: details.personal, p_title: details.title,
-      p_due_date: details.dueDate, p_due_time: details.dueTime,
-    }),
+    async save(task: string | null, details: TaskDetails) {
+      const args = {
+        p_task: task, p_personal: details.personal, p_title: details.title,
+        p_due_date: details.dueDate, p_due_time: details.dueTime,
+      };
+      try {
+        return await call<string>('todo_save_task', { ...args, p_notes: details.notes });
+      } catch (error) {
+        // Until migration 005 runs, only the version without notes exists.
+        if (!(error instanceof TodoError) || error.code !== 'PGRST202') throw error;
+        if (details.notes) throw new TodoError('Notes need the latest To Do database update. Ask the owner to run it.', 'TD_NOTES', false);
+        return call<string>('todo_save_task', args);
+      }
+    },
     setDone: (task: string, done: boolean, at: string) => call('todo_set_done', { p_task: task, p_done: done, p_at: at }),
     archive: (task: string) => call('todo_archive', { p_task: task }),
     archiveDone: (personal: boolean) => call<number>('todo_archive_done', { p_personal: personal }),

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
-test('household and private tasks: visibility, crossing off, archiving, moving and deleting', async () => {
+test('household and private tasks: visibility, crossing off, archiving, moving, deleting and notes', async () => {
   const db = new PGlite();
   try {
     const [alice, bob, outsider] = [1, 2, 3].map(n => `00000000-0000-4000-8000-00000000000${n}`);
@@ -18,7 +18,7 @@ test('household and private tasks: visibility, crossing off, archiving, moving a
       grant usage on schema auth to authenticated;
       create publication supabase_realtime;
     `);
-    for (const file of ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql', '004_todo.sql', '005_todo_bump_where.sql']) {
+    for (const file of ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql', '004_todo.sql', '005_todo_bump_where.sql', '006_todo_notes.sql']) {
       await db.exec(await readFile(new URL(`../../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
     }
     // Supabase's pg-safeupdate rejects UPDATE/DELETE without WHERE on API requests; PGlite doesn't, so check the final function bodies.
@@ -106,6 +106,23 @@ test('household and private tasks: visibility, crossing off, archiving, moving a
     await assert.rejects(db.query('select public.todo_delete($1)', [bins]), { code: 'TD001' });
     await as(alice);
     assert.deepEqual((await snapshot()).history.map(task => task.title), ['Buy a birthday gift']);
+
+    const saveNotes = async (task, personal, title, notes) =>
+      (await db.query('select public.todo_save_task($1, $2, $3, null, null, $4) as id', [task, personal, title, notes])).rows[0].id;
+    const plumber = await saveNotes(null, false, 'Call the plumber', '  Dave: 07700 900123\r\n12 High Street, Leeds LS1 4AP \n');
+    const secret = await saveNotes(null, true, 'Surprise party', 'Ask Bob’s sister');
+    const notesOf = async id => (await snapshot()).tasks.find(task => task.id === id)?.notes;
+    assert.equal(await notesOf(plumber), 'Dave: 07700 900123\n12 High Street, Leeds LS1 4AP');
+    await save(plumber, false, 'Call the plumber today');
+    assert.equal(await notesOf(plumber), 'Dave: 07700 900123\n12 High Street, Leeds LS1 4AP', 'older app versions keep notes');
+    await assert.rejects(saveNotes(plumber, false, 'Call the plumber', 'x'.repeat(2001)), { code: 'TD005' });
+    await as(bob);
+    assert.equal(await notesOf(plumber), 'Dave: 07700 900123\n12 High Street, Leeds LS1 4AP');
+    assert.equal(await notesOf(secret), undefined, 'private notes stay private');
+    await assert.rejects(saveNotes(secret, false, 'Surprise party', 'Peeked'), { code: 'TD001' });
+    await saveNotes(plumber, false, 'Call the plumber', '   ');
+    assert.equal(await notesOf(plumber), null, 'blank notes are cleared');
+    await as(alice);
 
     await as(outsider);
     assert.deepEqual(await snapshot(), { member: false, me: outsider, tasks: [], history: [], people: [] });

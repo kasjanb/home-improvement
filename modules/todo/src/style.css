@@ -95,3 +95,19 @@
 .mod-todo .edit-fields label > input, .mod-todo .edit-fields label > select { margin-top: 3px; }
 .mod-todo .edit-fields .quiet { justify-self: start; }
 .mod-todo .edit-more { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 7px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.mod-todo .add-options { display: flex; flex-wrap: wrap; column-gap: 4px; }
+.mod-todo .notes-field { display: block; padding-bottom: 8px; }
+.mod-todo .edit-fields .notes-field { padding-bottom: 0; }
+.mod-todo textarea { display: block; width: 100%; min-height: 76px; margin-top: 3px; resize: vertical; font: inherit; line-height: 1.35; border: 1px solid var(--field-line); border-radius: 10px; padding: 8px 9px; background: var(--field); color: var(--field-ink); }
+.mod-todo textarea::placeholder { color: var(--placeholder); }
+.mod-todo textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.mod-todo textarea:disabled { opacity: .58; }
+.mod-todo li.task.has-notes { flex-wrap: wrap; }
+.mod-todo li.task.has-notes .task-toggle { padding-bottom: 2px; }
+.mod-todo li.task .task-notes { flex: 1 0 100%; min-width: 0; padding: 0 12px 9px 44px; }
+.mod-todo .history-item .task-notes { margin-top: 2px; }
+.mod-todo .notes { margin: 0; padding-left: 9px; border-left: 2px solid var(--row-rule); color: var(--ink); opacity: .86; font-size: .84rem; line-height: 1.38; white-space: pre-line; overflow-wrap: anywhere; }
+.mod-todo .notes.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.mod-todo .notes a { color: var(--action); font-weight: 650; text-decoration: underline; text-underline-offset: 2px; }
+.mod-todo .task-toggle[aria-pressed=true] ~ .task-notes .notes { color: var(--muted); }
+.mod-todo .notes-more { border: 0; background: none; padding: 0 0 0 11px; min-height: 32px; color: var(--action); font-size: .76rem; font-weight: 700; }

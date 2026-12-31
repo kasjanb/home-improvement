@@ -35,7 +35,7 @@ async function signOut(page: Page) {
 // 10:00 on New Year's Eve in the test time zone (Europe/London).
 const now = new Date('2026-12-31T10:00:00Z');
 
-function fakeHousehold() {
+function fakeHousehold(options: { beforeNotes?: boolean } = {}) {
   const tasks: Task[] = [];
   const channels = new Set<Channel>();
   const notify = (table = 'todo_tasks') => channels.forEach(channel => channel(table));
@@ -112,7 +112,9 @@ function fakeHousehold() {
         const task = tasks.find(task => task.id === payload.p_task && visible(task, me));
         const stamp = new Date().toISOString();
         if (rpc === 'todo_save_task') {
-          const details = { title: payload.p_title, owner_id: payload.p_personal ? me : null, due_date: payload.p_due_date, due_time: payload.p_due_time ? `${payload.p_due_time}:00` : null };
+          // Before migration 006, PostgREST can't find the version that takes notes.
+          if (options.beforeNotes && 'p_notes' in payload) return reply({ code: 'PGRST202', message: 'Could not find the function' }, 404);
+          const details = { notes: 'p_notes' in payload ? payload.p_notes : task?.notes ?? null, title: payload.p_title, owner_id: payload.p_personal ? me : null, due_date: payload.p_due_date, due_time: payload.p_due_time ? `${payload.p_due_time}:00` : null };
           if (!payload.p_task) return reply(add('', { who, ...details }).id);
           if (!task) return reply({ code: 'TD001', message: 'This task is no longer available' }, 400);
           Object.assign(task, details);
@@ -388,4 +390,71 @@ test('follows System, remembers theme overrides, and stays readable on a narrow 
   await expect(root).toHaveAttribute('data-theme', 'dark');
   await chooseTheme(page, 'system');
   await expect(root).toHaveAttribute('data-theme', 'light');
+});
+
+test('adds notes with tappable phone numbers and addresses, and keeps them in history', async ({ context, page }) => {
+  const household = fakeHousehold();
+  household.add('Water the plants');
+  await household.connect(context);
+  await open(page);
+
+  await page.getByLabel('Add a task').fill('Call the plumber');
+  await page.getByRole('button', { name: 'Add notes' }).click();
+  await page.locator('#add-form').getByLabel('Notes (optional)').fill('Dave: 07700 900123\n12 High Street, Leeds LS1 4AP\nAsk about the boiler service and the radiator in the back bedroom');
+  await page.getByRole('button', { name: 'Add task' }).click();
+  await expect(page.getByLabel('Add a task')).toHaveValue('');
+  await expect(page.locator('#add-notes')).toBeHidden();
+  expect(household.find('Call the plumber')?.notes).toBe('Dave: 07700 900123\n12 High Street, Leeds LS1 4AP\nAsk about the boiler service and the radiator in the back bedroom');
+
+  const item = page.locator('li.task', { has: row(page, 'Call the plumber') });
+  await expect(row(page, 'Call the plumber')).toHaveAccessibleName(/^Call the plumber$/);
+  await expect(item.getByRole('link', { name: '07700 900123' })).toHaveAttribute('href', 'tel:07700900123');
+  await expect(item.getByRole('link', { name: '12 High Street, Leeds LS1 4AP' }))
+    .toHaveAttribute('href', 'https://www.google.com/maps/search/?api=1&query=12%20High%20Street%2C%20Leeds%20LS1%204AP');
+  await expect(item.locator('.notes')).toHaveClass(/clamped/);
+  await expect(page.locator('li.task', { has: row(page, 'Water the plants') }).locator('.notes')).toHaveCount(0);
+  if (output) await page.screenshot({ path: join(output, 'todo-notes-light-phone.png'), animations: 'disabled' });
+  await item.getByRole('button', { name: 'Show more' }).click();
+  await expect(item.getByRole('button', { name: 'Show less' })).toHaveAttribute('aria-expanded', 'true');
+  await expect(item.locator('.notes')).not.toHaveClass(/clamped/);
+  if (output) await page.screenshot({ path: join(output, 'todo-notes-expanded-light-phone.png'), animations: 'disabled' });
+
+  await page.getByRole('button', { name: 'Edit Call the plumber' }).click();
+  const dialog = page.getByRole('dialog');
+  await expect(dialog.getByLabel('Notes (optional)')).toHaveValue(/^Dave: 07700 900123/);
+  await dialog.getByLabel('Notes (optional)').fill('Plumber: +44 113 496 0000 · https://example.com/quote.');
+  await page.getByRole('button', { name: 'Save task' }).click();
+  await expect(item.getByRole('link', { name: '+44 113 496 0000' })).toHaveAttribute('href', 'tel:+441134960000');
+  await expect(item.getByRole('link', { name: 'https://example.com/quote' })).toHaveAttribute('target', '_blank');
+  await expect(item.getByRole('button', { name: 'Show more' })).toHaveCount(0);
+
+  await row(page, 'Call the plumber').click();
+  await page.getByRole('button', { name: 'Archive Call the plumber' }).click();
+  await page.getByRole('button', { name: 'History' }).click();
+  await expect(page.locator('#history .notes')).toHaveText('Plumber: +44 113 496 0000 · https://example.com/quote.');
+
+  await page.getByRole('button', { name: 'Household' }).click();
+  await page.getByRole('button', { name: 'Edit Water the plants' }).click();
+  await dialog.getByLabel('Notes (optional)').fill('Only the ones by the window');
+  await page.getByRole('button', { name: 'Save task' }).click();
+  await page.getByRole('button', { name: 'Edit Water the plants' }).click();
+  await dialog.getByLabel('Notes (optional)').fill('  ');
+  await page.getByRole('button', { name: 'Save task' }).click();
+  await expect(page.locator('#tasks .notes')).toHaveCount(0);
+  expect(household.find('Water the plants')?.notes).toBeNull();
+});
+
+test('still saves tasks without notes before the notes database update', async ({ context, page }) => {
+  const household = fakeHousehold({ beforeNotes: true });
+  await household.connect(context);
+  await open(page);
+  await page.getByLabel('Add a task').fill('Clean the windows');
+  await page.getByRole('button', { name: 'Add task' }).click();
+  await expect(row(page, 'Clean the windows')).toBeVisible();
+  await page.getByLabel('Add a task').fill('Call the plumber');
+  await page.getByRole('button', { name: 'Add notes' }).click();
+  await page.locator('#add-form').getByLabel('Notes (optional)').fill('07700 900123');
+  await page.getByRole('button', { name: 'Add task' }).click();
+  await expect(page.getByText('Notes need the latest To Do database update. Ask the owner to run it.')).toBeVisible();
+  await expect(page.getByLabel('Add a task')).toHaveValue('Call the plumber');
 });

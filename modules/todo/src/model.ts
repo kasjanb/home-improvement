@@ -6,6 +6,8 @@ export interface Task {
   title: string;
   due_date: string | null;
   due_time: string | null;
+  /** Missing on rows cached or served before migration 005. */
+  notes?: string | null;
   created_by: string | null;
   created_at: string;
   done_at: string | null;
@@ -19,6 +21,7 @@ export interface TaskDetails {
   personal: boolean;
   dueDate: string | null;
   dueTime: string | null;
+  notes: string | null;
 }
 
 export interface Person {

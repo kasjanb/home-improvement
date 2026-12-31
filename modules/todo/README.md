@@ -5,9 +5,10 @@
 A [Home Hub](../../README.md) module for household to-dos. **Household** is one list everyone approved can see and tick off. **Mine** is your own private list; nobody else can see it.
 
 - **Add** a task with an optional due date and time. On Household it goes to the shared list; on Mine it stays private.
+- **Notes** (optional, up to 2,000 characters) hold details such as a phone number or an address. Add them with **Add notes** or in **Edit**. They show under the task title, two lines at a time with **Show more**, and in History. Phone numbers open the dialler, address lines open Maps (Apple Maps on iPhone and iPad, Google Maps elsewhere), and web links and email addresses open too. Notes on Mine tasks are private like the task.
 - **Tap** a task to cross it off. It records the time and who did it, for example *Done 14:32 · Bob*. Tap again to un-cross it, which clears that record.
 - Crossed-off tasks stay in a **Done** section until you archive them. Use **Archive** on one task or **Archive all done** for the whole list. Archived tasks move to **History**, grouped by the day you archived them. History shows when each task was done, by whom and which list it was on. You see Household history plus your own private tasks.
-- **Edit** opens a task to change its name, due date or time, or to move it between Household and Mine. From there you can also archive it or delete it permanently. Delete also works on tasks in History. Deleting always asks for confirmation, and a deleted task is gone for everyone.
+- **Edit** opens a task to change its name, notes, due date or time, or to move it between Household and Mine. From there you can also archive it or delete it permanently. Delete also works on tasks in History. Deleting always asks for confirmation, and a deleted task is gone for everyone.
 - **Due dates** are colour coded:
 
   | Colour | When |
@@ -28,7 +29,13 @@ Ideas and things to review are kept in [the To Do review list](REVIEW.md).
 
 To Do uses Home Hub's Supabase project, Google sign-in and approved people. Approvals live in `public.household_members` (see [Supabase settings](../../README.md#supabase-settings)).
 
-In Supabase, open **SQL Editor → New query**. Paste the whole of [004 — To Do](../../supabase/migrations/004_todo.sql) and click **Run** once. Migration 003 must already be applied. To Do needs no sign-in settings of its own.
+In Supabase, open **SQL Editor → New query**. Paste the whole of each file below and click **Run** once per file, in this order. Migration 003 must already be applied. To Do needs no sign-in settings of its own.
+
+1. [004 — To Do](../../supabase/migrations/004_todo.sql)
+2. [005 — Fix moving and deleting household tasks](../../supabase/migrations/005_todo_bump_where.sql)
+3. [006 — Task notes](../../supabase/migrations/006_todo_notes.sql)
+
+Until 006 runs, To Do still saves tasks, but saving notes shows a message asking for the database update.
 
 Names next to crossed-off tasks come from each person's Google profile.
 
@@ -36,5 +43,5 @@ Names next to crossed-off tasks come from each person's Google profile.
 
 Run To Do inside Home Hub; see [Develop, test and deploy](../../README.md#develop-test-and-deploy).
 
-- `npm run test:db -w todo` applies every migration to an in-memory Postgres and checks the access rules and task functions.
+- `npm run test:db -w todo` applies every migration to an in-memory Postgres and checks the access rules and task functions. It also fails on any UPDATE or DELETE without a WHERE clause, because Supabase rejects those on API requests (pg-safeupdate) while the test database doesn't.
 - `npm test -w hub` includes the To Do phone-browser flows in `tests/todo.spec.ts`. Set `TODO_SCREENSHOTS=<folder>` to save phone screenshots.
