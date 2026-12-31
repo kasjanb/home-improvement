@@ -124,6 +124,7 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
     };
   }
   const items: Item[] = [];
+  const finishCalls: string[][] = [];
   const history: Trip[] = [];
   const channels = new Set<Channel>();
   const current = () => items.filter(item => item.trip_id === trip);
@@ -132,13 +133,15 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
     items.push({ id: randomUUID(), trip_id: trip, name, category, quantity, variant, checked });
     notify('shopping_items');
   };
-  const finish = () => {
-    history.unshift({ id: trip, completed_at: new Date().toISOString(), total: current().length, bought: current().filter(item => item.checked).length });
+  const finish = (carryOver = false) => {
+    const unbought = current().filter(item => !item.checked);
+    history.unshift({ id: trip, completed_at: new Date().toISOString(), total: current().length, bought: current().length - unbought.length });
     trip = randomUUID();
+    if (carryOver) for (const { name, category, quantity, variant } of unbought) items.push({ id: randomUUID(), trip_id: trip, name, category, quantity, variant, checked: false });
     notify('shopping_trips');
   };
   return {
-    add, finish, current, spends, imports, aliases, scanRequests, failSave: () => { failNextSave = true; },
+    add, finish, current, finishCalls, spends, imports, aliases, scanRequests, failSave: () => { failNextSave = true; },
     loseReply: () => { loseNextReply = true; },
     scanReply: (status: number, body: unknown) => { scanReplies.push({ status, body }); },
     logged(store: string, purchased_on: string, paid_pence: number, lines: [string, number, Category?][]) {
@@ -295,10 +298,11 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
           items.splice(index, 1);
           notify('shopping_trips');
         } else if (url.pathname.endsWith('/shopping_finish')) {
-          if (!payload.p_confirm_unchecked && current().some(item => !item.checked)) {
+          if (!payload.p_confirm_unchecked && !payload.p_carry_over && current().some(item => !item.checked)) {
             return reply({ code: 'SL002', message: 'Unchecked items' }, 400);
           }
-          finish();
+          finishCalls.push(Object.keys(payload).sort());
+          finish(payload.p_carry_over === true);
         } else {
           return reply({ message: 'Unexpected test request' }, 500);
         }
@@ -336,8 +340,10 @@ test('shares the phone shopping flow and archives the final item states', async 
     await page.getByRole('button', { name: 'Keep shopping' }).click();
     await expect(page.getByRole('button', { name: /Lemons Unwaxed 3/ })).toBeVisible();
     await page.getByRole('button', { name: 'Finish shopping' }).click();
-    await page.getByRole('button', { name: 'Finish trip' }).click();
+    await page.getByRole('button', { name: 'Finish with a blank list' }).click();
     await expect(phone.getByText('Your list is empty')).toBeVisible();
+    // A blank finish keeps calling the original two-argument function.
+    expect(household.finishCalls).toEqual([['p_confirm_unchecked', 'p_trip']]);
     await page.getByRole('button', { name: 'Trip history' }).click();
     await page.getByRole('button', { name: /0 of 1 picked up/ }).click();
     await expect(page.getByText('Skipped', { exact: true })).toBeVisible();
@@ -555,7 +561,7 @@ test('records what a finished trip cost and shows week and month totals on both 
     await phone.getByRole('button', { name: 'Trip history' }).click();
     await expect(phone.getByText('£0.00').first()).toBeVisible();
     await page.getByRole('button', { name: 'Finish shopping' }).click();
-    await page.getByRole('button', { name: 'Finish trip' }).click();
+    await page.getByRole('button', { name: 'Finish with a blank list' }).click();
     await page.getByRole('button', { name: 'Add what you paid' }).click();
     const sheet = page.getByRole('dialog', { name: 'Add spending' });
     await expect(sheet.getByRole('radio', { name: "Sainsbury's" })).toBeChecked();
@@ -853,4 +859,46 @@ test('scans a receipt, sends only a cleaned photo, and saves the reviewed prices
   await expect(review.locator('.scan-row[data-state=low], .scan-row[data-state=medium]')).toHaveCount(1);
   await review.getByRole('button', { name: 'Back' }).click();
   await expect(page.getByRole('dialog', { name: 'Edit spending' })).toBeVisible();
+});
+
+test('carries unbought items over to the next list on both phones while history keeps them', async ({ context, page, browser, baseURL }) => {
+  const household = fakeHousehold();
+  household.add('Lemons', 'produce', '2', 'Unwaxed', true);
+  household.add('Salmon fillets', 'chilled', '2', 'Skin-on');
+  household.add('Basmati rice', 'other', '1 kg');
+  household.add('Coriander', 'produce', '', 'Bunch');
+  await household.connect(context);
+  const other = await browser.newContext();
+  try {
+    await household.connect(other, 'bob');
+    const phone = await other.newPage();
+    await Promise.all([page.goto(`./${route}`), phone.goto(`${baseURL}${route}`)]);
+    await expect(phone.getByText('Shared household list')).toBeVisible();
+    await phone.getByRole('button', { name: /Coriander Bunch/ }).click();
+    await expect(page.getByRole('button', { name: /Coriander Bunch/ })).toHaveAttribute('aria-pressed', 'true');
+    await page.getByRole('button', { name: 'Finish shopping' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Finish this trip?' });
+    await expect(dialog).toContainText('2 items are still unchecked.');
+    const carry = dialog.getByRole('button', { name: 'Finish and carry over 2 items' });
+    await expect(carry).toBeFocused();
+    await expect(dialog.getByRole('button', { name: 'Finish with a blank list' })).toBeVisible();
+    const output = process.env.SHOPPING_SCREENSHOTS;
+    if (output) await page.screenshot({ path: join(output, 'shopping-finish-carry-over-phone.png'), animations: 'disabled' });
+    await carry.click();
+    await expect(page.getByText('Trip saved. 2 unbought items are on your next list.')).toBeVisible();
+    expect(household.finishCalls).toEqual([['p_carry_over', 'p_confirm_unchecked', 'p_trip']]);
+    for (const device of [page, phone]) {
+      await expect(device.getByRole('button', { name: /Salmon fillets Skin-on 2/ })).toHaveAttribute('aria-pressed', 'false');
+      await expect(device.getByRole('button', { name: /Basmati rice 1 kg/ })).toHaveAttribute('aria-pressed', 'false');
+      await expect(device.getByRole('button', { name: /Lemons/ })).toHaveCount(0);
+      await expect(device.getByRole('button', { name: /Coriander/ })).toHaveCount(0);
+    }
+    await expect(phone.getByRole('heading', { name: 'Meat & fish' })).toBeVisible();
+    if (output) await page.screenshot({ path: join(output, 'shopping-after-carry-over-phone.png'), animations: 'disabled' });
+    await phone.getByRole('button', { name: 'Trip history' }).click();
+    await phone.getByRole('button', { name: /2 of 4 picked up/ }).click();
+    await expect(phone.getByText('Skipped', { exact: true })).toHaveCount(2);
+  } finally {
+    await other.close();
+  }
 });

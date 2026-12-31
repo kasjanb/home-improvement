@@ -10,6 +10,20 @@ User feedback:
 
 Review whether dictation should add an item directly or whether to remove the in-app microphone and leave phone-keyboard dictation available. The current behavior is unchanged.
 
+### Finish and carry over unchecked items: check in a real shop
+
+User request:
+
+> if something wasn't in the store but I have completed the shopping and that item stays on the list unchecked - I wantto be able to finish the current shopping list, transfer the unchecked items into a new shopping list and archive the rest into the history.
+
+Built: when items are still unchecked, **Finish shopping** offers **Finish and carry over N items** as the recommended choice, plus **Finish with a blank list** and **Keep shopping**. The finished trip stays in history exactly as it was, with the unbought items shown as **Skipped**. The new list gets unchecked copies with the same name, quantity, variant and category, in the same order, and the other phone sees them straight away. Finishing and carrying over happen in one step on the server ([migration 014](../../supabase/migrations/014_shopping_carry_over.sql)), so a trip already finished on the other phone can't be finished twice. App copies that haven't updated yet still finish with a blank list.
+
+To check after the next shop:
+
+- Leave something unchecked, finish with **carry over**, and confirm it appears on both phones' new list.
+- Open the trip in **Trip history** and check the item shows as **Skipped**.
+- Decide whether items that keep getting carried over (for example, something out of stock for weeks) should eventually stop, or be marked somehow. Right now they're carried over every time until bought or removed.
+
 ### Spending: defaults to confirm
 
 Spending tracking uses these defaults until the household confirms or changes them:

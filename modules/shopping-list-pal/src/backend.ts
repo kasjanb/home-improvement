@@ -41,10 +41,11 @@ export function backend(db: SupabaseClient) {
       const { error, status } = await db.rpc('shopping_remove_item', { p_trip: trip, p_item: item });
       assertSuccess(error, status);
     },
-    async finish(trip: string, confirmed: boolean) {
-      const { error, status } = await db.rpc('shopping_finish', {
-        p_trip: trip, p_confirm_unchecked: confirmed,
-      });
+    async finish(trip: string, confirmed: boolean, carryOver = false) {
+      // A blank finish keeps using the original two-argument function, so it works before migration 014 runs.
+      const { error, status } = await db.rpc('shopping_finish', carryOver
+        ? { p_trip: trip, p_confirm_unchecked: confirmed, p_carry_over: true }
+        : { p_trip: trip, p_confirm_unchecked: confirmed });
       assertSuccess(error, status);
     },
   };

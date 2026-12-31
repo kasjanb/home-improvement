@@ -86,10 +86,12 @@ export function renderShell(root: HTMLElement) {
       <dialog id="finish-dialog" aria-labelledby="finish-title">
         <form method="dialog">
           <h2 id="finish-title">Finish this trip?</h2>
-          <p>Some items are still unchecked. Finish to save this trip in history and start a blank list.</p>
-          <div class="dialog-actions">
-            <button type="submit" value="cancel" class="secondary" autofocus>Keep shopping</button>
-            <button type="submit" value="finish" class="primary">Finish trip</button>
+          <p id="finish-summary">Some items are still unchecked.</p>
+          <p class="finish-hint">The trip is saved in history either way, including what wasn’t bought.</p>
+          <div class="dialog-actions finish-actions">
+            <button type="submit" value="carry" class="primary" id="finish-carry" autofocus>Finish and carry over unchecked items</button>
+            <button type="submit" value="finish" class="secondary">Finish with a blank list</button>
+            <button type="submit" value="cancel" class="secondary">Keep shopping</button>
           </div>
         </form>
       </dialog>

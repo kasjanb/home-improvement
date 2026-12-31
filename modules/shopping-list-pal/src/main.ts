@@ -274,6 +274,10 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
 
   function confirmFinish(trip: string) {
     finishTarget = trip;
+    const unchecked = shop?.items.filter(item => !item.checked).length ?? 0;
+    const items = unchecked === 1 ? 'item' : 'items';
+    el('finish-summary').textContent = `${unchecked} ${items} ${unchecked === 1 ? 'is' : 'are'} still unchecked.`;
+    button('finish-carry').textContent = `Finish and carry over ${unchecked} ${items}`;
     dialog.returnValue = 'cancel';
     if (!dialog.open) dialog.showModal();
   }
@@ -288,10 +292,11 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   dialog.onclose = () => {
     const trip = finishTarget;
     finishTarget = null;
-    if (dialog.returnValue === 'finish' && trip) void finishTrip(trip, true);
+    if (trip && dialog.returnValue === 'carry') void finishTrip(trip, true, true);
+    else if (trip && dialog.returnValue === 'finish') void finishTrip(trip, true);
   };
 
-  async function finishTrip(trip: string, confirmed: boolean) {
+  async function finishTrip(trip: string, confirmed: boolean, carryOver = false) {
     const current = shop;
     if (!current?.ready || current.pending || busy) {
       showNotice('Reconnect and wait for checkmarks to sync before finishing.');
@@ -302,10 +307,12 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       return;
     }
     busy = true;
+    let carried = false;
     showNotice('');
     render();
     try {
-      await current.api.finish(trip, confirmed);
+      await current.api.finish(trip, confirmed, carryOver);
+      carried = carryOver;
       if (shop === current) {
         promptTrip = trip;
         showNotice('Trip saved. Your next list is ready.');
@@ -313,12 +320,17 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     } catch (error) {
       if (shop === current) {
         if (error instanceof ShopError && error.code === 'SL002') confirmFinish(trip);
-        else showNotice(mutationMessage(error, 'Couldn’t finish the trip. Please try again.'));
+        else if (carryOver && error instanceof ShopError && error.code === 'PGRST202') {
+          showNotice('Carrying items over isn’t ready yet. Try again in a minute, or finish with a blank list.');
+        } else showNotice(mutationMessage(error, 'Couldn’t finish the trip. Please try again.'));
       }
       if (!(error instanceof ShopError && error.code === 'SL002')) console.error('Finishing shopping trip failed', error);
     } finally {
       if (shop === current) {
         await current.refresh();
+        // The refreshed list holds exactly what the server carried over (another phone may have checked items meanwhile).
+        const count = current.snapshot?.tripId !== trip ? current.items.length : 0;
+        if (carried && count) showNotice(`Trip saved. ${count} unbought ${count === 1 ? 'item is' : 'items are'} on your next list.`);
         busy = false;
         render();
       }

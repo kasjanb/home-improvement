@@ -304,3 +304,68 @@ test('limits daily scans, saves a reviewed receipt once and learns confirmed rec
     await db.close();
   }
 });
+
+test('finishing can carry unchecked items over to the next list while history keeps them', async () => {
+  const { db, alice, bob, outsider, as, one } = await household([...base, '008_shopping_spending.sql',
+    '009_shopping_price_history.sql', '013_shopping_receipts.sql', '014_shopping_carry_over.sql']);
+  try {
+    // Supabase rejects UPDATE/DELETE without WHERE on API requests; PGlite doesn't, so check the function bodies.
+    const unsafe = (await db.query(`select proname, prosrc from pg_proc where pronamespace = 'public'::regnamespace and proname like 'shopping%'`)).rows
+      .flatMap(({ proname, prosrc }) => (prosrc.match(/\b(update\s+public\.\w+\s+set|delete\s+from)\b[^;]*/gi) ?? [])
+        .filter(statement => !/\bwhere\b/i.test(statement)).map(statement => `${proname}: ${statement.trim()}`));
+    assert.deepEqual(unsafe, []);
+    await as(alice);
+    const snapshot = async () => (await one('select public.shopping_snapshot() as data')).data;
+    const add = (trip, name, quantity, variant, category) =>
+      db.query('select public.shopping_save_item($1, null, $2, $3, $4, $5)', [trip, name, quantity, variant, category]);
+    const trip = (await snapshot()).tripId;
+    await add(trip, 'Lemons', '2', 'Unwaxed', 'produce');
+    await add(trip, 'Salmon', '', 'Fillets', 'chilled');
+    await add(trip, 'Pears', '', '', 'produce');
+    await add(trip, 'Rice', '1 kg', 'Basmati', 'other');
+    // PGlite's clock has millisecond resolution, so space the items out to give the list a definite order.
+    await db.exec('reset role');
+    await db.query(`update public.shopping_items i set created_at = i.created_at + make_interval(secs => array_position($2::text[], i.name))
+      where i.trip_id = $1`, [trip, ['Lemons', 'Salmon', 'Pears', 'Rice']]);
+    await as(alice);
+    assert.deepEqual((await snapshot()).items.map(item => item.name), ['Lemons', 'Salmon', 'Pears', 'Rice']);
+    const ids = Object.fromEntries((await snapshot()).items.map(item => [item.name, item.id]));
+    await db.query('select public.shopping_set_checked($1, $2, true)', [trip, ids.Lemons]);
+    await db.query('select public.shopping_remove_item($1, $2)', [trip, ids.Pears]);
+
+    await assert.rejects(db.query('select public.shopping_finish($1, false, false)', [trip]), { code: 'SL002' });
+    await as(outsider);
+    await assert.rejects(db.query('select public.shopping_finish($1, false, true)', [trip]), { code: '42501' });
+    await db.exec('reset role; set role anon;');
+    await assert.rejects(db.query('select public.shopping_finish($1, false, true)', [trip]), { code: '42501' });
+
+    await as(bob);
+    await db.query('select public.shopping_finish($1, false, true)', [trip]);
+    await assert.rejects(db.query('select public.shopping_finish($1, true, true)', [trip]), { code: 'SL001' });
+    const next = await snapshot();
+    assert.notEqual(next.tripId, trip);
+    assert.deepEqual(next.items.map(({ name, quantity, variant, category, checked, trip_id }) => ({ name, quantity, variant, category, checked, trip_id })), [
+      { name: 'Salmon', quantity: '', variant: 'Fillets', category: 'chilled', checked: false, trip_id: next.tripId },
+      { name: 'Rice', quantity: '1 kg', variant: 'Basmati', category: 'other', checked: false, trip_id: next.tripId },
+    ]);
+    assert.equal(next.history[0].id, trip);
+    assert.equal(next.history[0].total, 3);
+    assert.equal(next.history[0].bought, 1);
+    await db.exec('reset role');
+    assert.deepEqual((await db.query('select name, checked from public.shopping_items where trip_id = $1 and removed_at is null order by created_at, id', [trip])).rows,
+      [{ name: 'Lemons', checked: true }, { name: 'Salmon', checked: false }, { name: 'Rice', checked: false }]);
+
+    // The original two-argument finish, used by cached app copies, still starts a blank list.
+    await as(alice);
+    await db.query('select public.shopping_finish($1, true)', [next.tripId]);
+    const blank = await snapshot();
+    assert.deepEqual(blank.items, []);
+    assert.equal(blank.history[0].bought, 0);
+    await add(blank.tripId, 'Milk', '', '', 'chilled');
+    await db.query('select public.shopping_set_checked($1, $2, true)', [blank.tripId, (await snapshot()).items[0].id]);
+    await db.query('select public.shopping_finish($1, false, true)', [blank.tripId]);
+    assert.deepEqual((await snapshot()).items, []);
+  } finally {
+    await db.close();
+  }
+});
