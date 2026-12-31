@@ -32,14 +32,16 @@ jobs:
         env:
           VITE_SUPABASE_URL: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_PUBLISHABLE_KEY }}
-      - name: Require deploy configuration
+      - name: Report backend configuration
         if: github.ref == 'refs/heads/main'
         env:
           SUPABASE_URL: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_URL }}
           SUPABASE_KEY: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_PUBLISHABLE_KEY }}
         run: |
-          if [[ -z "$SUPABASE_URL" || "$SUPABASE_KEY" != sb_publishable_* ]]; then
-            echo "::error::Set the Shopping List Pal Pages variables as described in the app README."
+          if [[ -z "$SUPABASE_URL" && -z "$SUPABASE_KEY" ]]; then
+            echo "::notice::Publishing the setup screen. Add the Supabase variables and rerun this workflow to enable sign-in."
+          elif [[ "$SUPABASE_URL" != https://* || "$SUPABASE_KEY" != sb_publishable_* ]]; then
+            echo "::error::Set both Shopping List Pal Pages variables as described in the app README."
             exit 1
           fi
       - name: Prepare Pages site
