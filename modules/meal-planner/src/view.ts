@@ -1,0 +1,267 @@
+import { limits, type Ingredient, type Recipe, type RecipeDetails } from './model';
+
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+export function button(text: string, style = 'secondary') {
+  const node = element('button', text, style);
+  node.type = 'button';
+  return node;
+}
+
+export function message(node: HTMLElement, text: string) {
+  node.textContent = text;
+  node.hidden = !text;
+}
+
+export function ingredientLabel(ingredient: Ingredient) {
+  return [ingredient.quantity, ingredient.name, ingredient.variant].filter(Boolean).join(' · ');
+}
+
+export function renderShell(root: HTMLElement) {
+  root.innerHTML = `
+    <div class="meal-card" data-meal="gate">
+      <p role="status" data-meal="gate-message"></p>
+      <button type="button" class="secondary" data-meal="retry" hidden>Retry</button>
+    </div>
+    <section data-meal="library" hidden>
+      <div class="meal-toolbar">
+        <h2>Recipe library</h2>
+        <button type="button" class="primary" data-meal="add">Add recipe</button>
+      </div>
+      <p class="notice" role="status" data-meal="library-status" hidden></p>
+      <ul class="meal-library" data-meal="recipes"></ul>
+      <button type="button" class="secondary" data-meal="refresh">Refresh recipes</button>
+    </section>
+    <section data-meal="detail" hidden></section>
+    <dialog aria-labelledby="meal-editor-title" data-meal="editor">
+      <h2 id="meal-editor-title" data-meal="meal-editor-title"></h2>
+      <form data-meal="form">
+        <fieldset data-meal="fields">
+          <label>Recipe title<input name="title" maxlength="${limits.title}" required></label>
+          <label>Servings<input name="servings" type="number" inputmode="numeric" min="1" max="${limits.servings}" step="1" required></label>
+          <section aria-labelledby="meal-edit-ingredients">
+            <h3 id="meal-edit-ingredients">Ingredients</h3>
+            <div class="meal-edit-rows" data-meal="ingredients"></div>
+            <button type="button" class="secondary" data-meal="add-ingredient">Add ingredient</button>
+          </section>
+          <section aria-labelledby="meal-edit-steps">
+            <h3 id="meal-edit-steps">Cooking steps</h3>
+            <div class="meal-edit-rows" data-meal="steps"></div>
+            <button type="button" class="secondary" data-meal="add-step">Add step</button>
+          </section>
+        </fieldset>
+        <p class="notice" role="alert" data-meal="edit-error" hidden></p>
+        <div class="dialog-actions">
+          <button type="button" class="secondary" data-meal="edit-cancel">Cancel</button>
+          <button type="submit" class="primary" data-meal="save">Save recipe</button>
+        </div>
+      </form>
+    </dialog>
+    <dialog aria-labelledby="meal-delete-title" data-meal="confirmation">
+      <h2 id="meal-delete-title">Delete recipe?</h2>
+      <p data-meal="delete-description"></p>
+      <p class="notice" role="alert" data-meal="delete-error" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-meal="delete-cancel" autofocus>Cancel</button>
+        <button type="button" class="danger" data-meal="delete">Delete recipe</button>
+      </div>
+    </dialog>`;
+}
+
+export function renderLibrary(list: HTMLElement, recipes: Recipe[], open: (id: string) => void) {
+  if (!recipes.length) {
+    list.replaceChildren(element('li', 'No recipes yet. Add one to get started.', 'meal-card'));
+    return;
+  }
+  list.replaceChildren(...recipes.map(recipe => {
+    const row = element('li');
+    const link = button(recipe.title, 'secondary meal-recipe');
+    const title = element('strong', recipe.title);
+    link.replaceChildren(title, element('span', `Serves ${recipe.servings}`));
+    link.setAttribute('aria-label', `Open ${recipe.title}`);
+    link.onclick = () => open(recipe.id);
+    row.append(link);
+    return row;
+  }));
+}
+
+export function renderDetail(container: HTMLElement, recipe: Recipe, actions: {
+  back: () => void;
+  edit: () => void;
+  remove: () => void;
+}) {
+  const back = button('Back to recipes');
+  back.onclick = actions.back;
+  const edit = button('Edit recipe');
+  edit.onclick = actions.edit;
+  const remove = button('Delete recipe');
+  remove.onclick = actions.remove;
+  const toolbar = element('div', undefined, 'meal-toolbar meal-detail-toolbar');
+  toolbar.append(back, edit, remove);
+  const title = element('h2', recipe.title);
+  title.tabIndex = -1;
+  const summary = element('header', undefined, 'meal-card meal-summary');
+  summary.append(element('p', `Serves ${recipe.servings}`, 'meal-muted'), title);
+
+  const ingredients = element('section', undefined, 'meal-card');
+  const ingredientsTitle = element('h3', 'Ingredients');
+  ingredientsTitle.id = 'meal-ingredients-title';
+  ingredients.setAttribute('aria-labelledby', ingredientsTitle.id);
+  const choices = recipe.ingredients.map(ingredient => {
+    const label = element('label', undefined, 'meal-choice');
+    const input = element('input');
+    input.type = 'checkbox';
+    label.append(input, element('span', ingredientLabel(ingredient)));
+    ingredients.append(label);
+    return input;
+  });
+  ingredients.prepend(ingredientsTitle, element('p', 'Tick the ingredients you need, then add them to your shopping list.', 'meal-muted'));
+  const add = button('Add to Shopping List Pal', 'primary');
+  add.disabled = true;
+  const status = element('p', undefined, 'notice meal-transfer-status');
+  status.setAttribute('role', 'status');
+  status.hidden = true;
+  ingredients.append(add, status);
+
+  const steps = element('section', undefined, 'meal-card');
+  const stepsTitle = element('h3', 'Cooking steps');
+  stepsTitle.id = 'meal-steps-title';
+  steps.setAttribute('aria-labelledby', stepsTitle.id);
+  const list = element('ol', undefined, 'meal-cooking-steps');
+  list.append(...recipe.steps.map(step => element('li', step)));
+  steps.append(stepsTitle, list);
+  container.replaceChildren(toolbar, summary, ingredients, steps);
+  return { title, choices, add, status, toolbar };
+}
+
+function rowControls(fields: HTMLElement, row: HTMLElement, kind: 'ingredient' | 'step', refresh: () => void) {
+  const controls = element('div', undefined, 'meal-row-controls');
+  const remove = button('Remove');
+  remove.dataset.rowAction = 'remove';
+  remove.onclick = () => {
+    const next = row.nextElementSibling ?? row.previousElementSibling;
+    row.remove();
+    refresh();
+    (next?.querySelector<HTMLElement>('input, textarea') ?? fields.parentElement?.querySelector('button'))?.focus();
+  };
+  if (kind === 'step') {
+    const up = button('Move up');
+    up.dataset.rowAction = 'up';
+    up.onclick = () => {
+      if (row.previousElementSibling) fields.insertBefore(row, row.previousElementSibling);
+      refresh();
+      (up.disabled ? down : up).focus();
+    };
+    const down = button('Move down');
+    down.dataset.rowAction = 'down';
+    down.onclick = () => {
+      if (row.nextElementSibling) fields.insertBefore(row.nextElementSibling, row);
+      refresh();
+      (down.disabled ? up : down).focus();
+    };
+    controls.append(up, down);
+  }
+  controls.append(remove);
+  return controls;
+}
+
+function makeIngredientField(name: keyof Ingredient, label: string, value: string) {
+  const field = element('label', label);
+  const input = element('input');
+  input.name = name;
+  input.maxLength = limits[name];
+  input.required = name === 'name';
+  input.value = value;
+  field.append(input);
+  return field;
+}
+
+export function recipeEditor(form: HTMLFormElement, ingredientRows: HTMLElement, stepRows: HTMLElement, addIngredient: HTMLButtonElement, addStep: HTMLButtonElement) {
+  const title = form.querySelector<HTMLInputElement>('[name="title"]')!;
+  const servings = form.querySelector<HTMLInputElement>('[name="servings"]')!;
+
+  function refresh(fields: HTMLElement, kind: 'ingredient' | 'step', add: HTMLButtonElement) {
+    const rows = Array.from(fields.children);
+    rows.forEach((row, i) => {
+      const label = `${kind} ${i + 1}`;
+      row.querySelector('legend')!.textContent = label;
+      const remove = row.querySelector<HTMLButtonElement>('[data-row-action="remove"]')!;
+      remove.disabled = rows.length === 1;
+      remove.setAttribute('aria-label', `Remove ${label}`);
+      for (const [action, disabled] of [['up', i === 0], ['down', i === rows.length - 1]] as const) {
+        const move = row.querySelector<HTMLButtonElement>(`[data-row-action="${action}"]`);
+        if (move) {
+          move.disabled = disabled;
+          move.setAttribute('aria-label', `Move ${label} ${action}`);
+        }
+      }
+    });
+    add.disabled = rows.length >= limits.rows;
+  }
+
+  function appendIngredient(value: Ingredient, focus = false) {
+    const row = element('fieldset', undefined, 'meal-edit-row');
+    const name = makeIngredientField('name', 'Ingredient name', value.name);
+    const pair = element('div', undefined, 'meal-ingredient-fields');
+    pair.append(makeIngredientField('quantity', 'Quantity', value.quantity), makeIngredientField('variant', 'Variant', value.variant));
+    const update = () => refresh(ingredientRows, 'ingredient', addIngredient);
+    row.append(element('legend'), name, pair, rowControls(ingredientRows, row, 'ingredient', update));
+    ingredientRows.append(row);
+    if (focus) {
+      update();
+      name.querySelector('input')!.focus();
+    }
+  }
+
+  function appendStep(value: string, focus = false) {
+    const row = element('fieldset', undefined, 'meal-edit-row');
+    const description = element('label', 'Instructions');
+    const text = element('textarea');
+    text.maxLength = limits.step;
+    text.required = true;
+    text.rows = 2;
+    text.value = value;
+    description.append(text);
+    const update = () => refresh(stepRows, 'step', addStep);
+    row.append(element('legend'), description, rowControls(stepRows, row, 'step', update));
+    stepRows.append(row);
+    if (focus) {
+      update();
+      text.focus();
+    }
+  }
+
+  const empty = { name: '', quantity: '', variant: '' };
+  addIngredient.onclick = () => appendIngredient(empty, true);
+  addStep.onclick = () => appendStep('', true);
+
+  return {
+    populate(recipe: Recipe | null) {
+      title.value = recipe?.title ?? '';
+      servings.value = String(recipe?.servings ?? 2);
+      ingredientRows.replaceChildren();
+      stepRows.replaceChildren();
+      (recipe?.ingredients ?? [empty]).forEach(value => appendIngredient(value));
+      (recipe?.steps ?? ['']).forEach(value => appendStep(value));
+      refresh(ingredientRows, 'ingredient', addIngredient);
+      refresh(stepRows, 'step', addStep);
+    },
+    read(): RecipeDetails {
+      const ingredients = Array.from(ingredientRows.children, row => {
+        const value = (name: keyof Ingredient) => row.querySelector<HTMLInputElement>(`[name="${name}"]`)!.value.trim();
+        return { name: value('name'), quantity: value('quantity'), variant: value('variant') };
+      });
+      return {
+        title: title.value.trim(),
+        servings: servings.valueAsNumber,
+        ingredients,
+        steps: Array.from(stepRows.querySelectorAll('textarea'), field => field.value.trim()),
+      };
+    },
+  };
+}

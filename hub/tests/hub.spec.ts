@@ -63,7 +63,7 @@ test('opens on a main menu and switches modules from the slide-out menu', async 
   await page.goto('./');
   await expect(heading(page)).toHaveText('Home Hub');
   const tiles = page.locator('.tile:visible');
-  await expect(tiles).toHaveText([/Shopping List Pal/, /To Do/, /Home Bills/, /Contacts & Trades/, /Important Dates/]);
+  await expect(tiles).toHaveText([/Shopping List Pal/, /To Do/, /Home Bills/, /Contacts & Trades/, /Important Dates/, /Meal Planner/]);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   if (output) await page.screenshot({ path: join(output, 'hub-main-menu-phone.png'), animations: 'disabled' });
 
@@ -76,7 +76,7 @@ test('opens on a main menu and switches modules from the slide-out menu', async 
 
   await openMenu(page);
   const menu = page.getByRole('dialog', { name: 'Home Hub' });
-  await expect(menu.getByRole('link')).toHaveText(['Main menu', 'Shopping List Pal', 'To Do', 'Home Bills', 'Contacts & Trades', 'Important Dates']);
+  await expect(menu.getByRole('link')).toHaveText(['Main menu', 'Shopping List Pal', 'To Do', 'Home Bills', 'Contacts & Trades', 'Important Dates', 'Meal Planner']);
   await expect(menu.getByRole('link', { name: 'To Do' })).toHaveAttribute('aria-current', 'page');
   await expect(menu.getByText('Signed in as alice@example.com')).toBeVisible();
   await menu.locator('summary').click();
@@ -97,7 +97,7 @@ test('opens on a main menu and switches modules from the slide-out menu', async 
   await openMenu(page);
   await menu.getByRole('link', { name: 'Main menu' }).click();
   await expect(heading(page)).toHaveText('Home Hub');
-  await expect(tiles).toHaveCount(5);
+  await expect(tiles).toHaveCount(6);
   await page.goBack();
   await expect(heading(page)).toHaveText('Shopping List Pal');
 });
@@ -186,7 +186,7 @@ test('installs as one app and opens modules offline', async ({ context, page }) 
   await page.waitForFunction(() => !!navigator.serviceWorker.controller);
   await context.setOffline(true);
   await page.reload();
-  await expect(page.locator('.tile:visible')).toHaveCount(5);
+  await expect(page.locator('.tile:visible')).toHaveCount(6);
   await page.getByRole('link', { name: /Shopping List Pal/ }).click();
   await expect(page.locator('#gate-message')).toHaveText(/Offline/);
   await page.goto('/home-improvement/todo/');
@@ -200,7 +200,7 @@ test('warns before sign-out discards changes any module saved offline', async ({
     [`todo:lists:${alice}`]: JSON.stringify({ snapshot: { member: true, me: alice, tasks: [], history: [], people: [] }, toggles: [{ task: 'gone', done: true, at: new Date().toISOString() }] }),
   });
   await page.goto('./');
-  await expect(page.locator('.tile:visible')).toHaveCount(5);
+  await expect(page.locator('.tile:visible')).toHaveCount(6);
   await openMenu(page);
   let message = '';
   page.once('dialog', dialog => { message = dialog.message(); void dialog.dismiss(); });

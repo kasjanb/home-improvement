@@ -1,0 +1,178 @@
+import { expect, test, type BrowserContext } from '@playwright/test';
+import { join } from 'node:path';
+import type { Category, Item } from '../../shopping-list-pal/src/model';
+import type { Recipe } from '../src/model';
+
+const user = '00000000-0000-4000-8000-000000000001';
+const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+const sample: Recipe = {
+  id: 'traybake', title: 'Lemon chicken traybake', servings: 2,
+  ingredients: [
+    { name: 'Lemon', quantity: '1', variant: 'unwaxed' },
+    { name: 'Chicken thighs', quantity: '400 g', variant: 'boneless' },
+    { name: 'Potatoes', quantity: '500 g', variant: 'baby' },
+  ],
+  steps: ['Heat the oven to 220°C.', 'Slice the lemon and toss the potatoes with oil.', 'Roast the potatoes and chicken until cooked through.'],
+};
+
+async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item[] = []) {
+  const state = { recipes, items, tripId: 'trip-1', failItem: '', failRecipe: false, schemaReady: true };
+  const authUser = { id: user, email: 'recipe-test@example.com', aud: 'authenticated', user_metadata: {}, app_metadata: {} };
+  const expires = Math.floor(Date.now() / 1000) + 86400;
+  const claims = Buffer.from(JSON.stringify({ exp: expires, sub: user, role: 'authenticated' })).toString('base64url');
+  await context.addInitScript(session => {
+    if (!localStorage.getItem('home-hub-auth')) localStorage.setItem('home-hub-auth', JSON.stringify(session));
+  }, {
+    access_token: `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${claims}.stub`, refresh_token: 'stub',
+    expires_at: expires, expires_in: 3600, token_type: 'bearer', user: authUser,
+  });
+  await context.route('https://hub-test.invalid/**', async route => {
+    const request = route.request();
+    const url = new URL(request.url());
+    const name = url.pathname.split('/').at(-1);
+    const verb = request.method();
+    const reply = (json: unknown, status = 200) => route.fulfill({ json, status, headers });
+    if (verb === 'OPTIONS') return route.fulfill({ status: 204, headers });
+    if (url.pathname === '/auth/v1/user') return reply(authUser);
+    if (name === 'household_is_member') return reply(true);
+    if (name === 'meal_planner_recipes') {
+      if (!state.schemaReady) return reply({ code: 'PGRST205', message: 'Table not found' }, 404);
+      if (verb === 'GET') return reply(recipes);
+      if (state.failRecipe) return reply({ message: 'Recipe save failed' }, 503);
+      if (verb === 'POST') {
+        const recipe = { ...request.postDataJSON(), id: 'new-recipe' };
+        recipes.push(recipe);
+        return reply([recipe], 201);
+      }
+      const filter = url.searchParams.get('id');
+      if (!filter?.startsWith('eq.')) return reply({ message: 'An exact recipe filter is required' }, 400);
+      const index = recipes.findIndex(recipe => recipe.id === filter.slice(3));
+      if (index < 0) return reply([]);
+      if (verb === 'PATCH') {
+        Object.assign(recipes[index], request.postDataJSON());
+        return reply([recipes[index]]);
+      }
+      if (verb === 'DELETE') return reply(recipes.splice(index, 1));
+    }
+    if (name === 'shopping_snapshot') return reply({ member: true, tripId: state.tripId, items, history: [] });
+    if (name === 'shopping_save_item') {
+      const data: { p_trip: string; p_item: string | null; p_name: string; p_quantity: string; p_variant: string; p_category: Category } =
+        request.postDataJSON();
+      if (data.p_trip !== state.tripId || data.p_item !== null) return reply({ message: 'Unexpected write' }, 400);
+      if (data.p_name === state.failItem) return reply({ message: 'Item save failed' }, 503);
+      items.push({
+        id: `item-${items.length + 1}`, trip_id: data.p_trip, checked: false,
+        name: data.p_name, quantity: data.p_quantity, variant: data.p_variant, category: data.p_category,
+      });
+      return reply(null);
+    }
+    return reply({ message: `Unexpected test request ${verb} ${url.pathname}` }, 500);
+  });
+  return state;
+}
+
+test('creates a recipe, keeps a failed draft, edits and reorders steps, then deletes it', async ({ context, page }) => {
+  const state = await stub(context);
+  await page.goto('./');
+  await page.getByRole('link', { name: /Meal Planner/ }).click();
+  await expect(page).toHaveURL(/#\/meal-planner$/);
+  await page.getByRole('button', { name: 'Add recipe' }).click();
+  const editor = page.getByRole('dialog');
+  await editor.getByLabel('Recipe title').fill('Tomato pasta');
+  await editor.getByLabel('Servings').fill('3');
+  await editor.getByLabel('Ingredient name').fill('Tomatoes');
+  await editor.getByLabel('Quantity').fill('250 g');
+  await editor.getByLabel('Variant').fill('cherry');
+  await editor.getByLabel('Instructions').fill('Slice the tomatoes.');
+  await editor.getByRole('button', { name: 'Add step' }).click();
+  await editor.getByLabel('Instructions').nth(1).fill('Boil the pasta.');
+  state.failRecipe = true;
+  await editor.getByRole('button', { name: 'Save recipe' }).click();
+  await expect(editor.getByRole('alert')).toContainText('Couldn’t save');
+  await expect(editor.getByLabel('Instructions').nth(1)).toHaveValue('Boil the pasta.');
+  state.failRecipe = false;
+  await editor.getByRole('button', { name: 'Save recipe' }).click();
+  await expect(page.getByRole('heading', { name: 'Tomato pasta' })).toBeVisible();
+  await expect(page.getByText('Serves 3')).toBeVisible();
+  await page.getByRole('button', { name: 'Edit recipe' }).click();
+  await editor.getByLabel('Instructions').nth(1).fill('Boil salted water and cook the pasta.');
+  await editor.getByRole('button', { name: 'Move step 2 up' }).click();
+  await editor.getByRole('button', { name: 'Save recipe' }).click();
+  const steps = page.getByRole('region', { name: 'Cooking steps' }).getByRole('listitem');
+  await expect(steps).toHaveText(['Boil salted water and cook the pasta.', 'Slice the tomatoes.']);
+  await page.reload();
+  await page.getByRole('button', { name: 'Open Tomato pasta' }).click();
+  await expect(steps).toHaveText(['Boil salted water and cook the pasta.', 'Slice the tomatoes.']);
+  await page.getByRole('button', { name: 'Delete recipe' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByRole('heading', { name: 'Tomato pasta' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete recipe' }).click();
+  await page.getByRole('dialog').getByRole('button', { name: 'Delete recipe' }).click();
+  await expect(page.getByText('No recipes yet.', { exact: false })).toBeVisible();
+  expect(state.recipes).toEqual([]);
+});
+
+test('skips duplicates, categorises shopping ingredients and retries just the unfinished selection', async ({ context, page }) => {
+  const state = await stub(context, [sample], [
+    { id: 'lemon', trip_id: 'trip-1', checked: true, name: 'LEMON', quantity: '2', variant: 'unwaxed', category: 'produce' },
+  ]);
+  await page.goto('./#/meal-planner');
+  await page.getByRole('button', { name: `Open ${sample.title}` }).click();
+  const ingredients = page.getByRole('region', { name: 'Ingredients' });
+  for (const checkbox of await ingredients.getByRole('checkbox').all()) await checkbox.check();
+  state.failItem = 'Potatoes';
+  await ingredients.getByRole('button', { name: 'Add to Shopping List Pal' }).click();
+  await expect(ingredients.getByRole('status')).toContainText('Added 1. Skipped 1');
+  await expect(ingredients.getByRole('status')).toContainText('retry');
+  await expect(ingredients.getByRole('checkbox', { name: /Potatoes/ })).toBeChecked();
+  await expect(ingredients.getByRole('checkbox', { name: /Chicken/ })).not.toBeChecked();
+  state.failItem = '';
+  await ingredients.getByRole('button', { name: 'Add to Shopping List Pal' }).click();
+  await expect(ingredients.getByRole('status')).toContainText('Added 1. Skipped 0');
+  expect(state.items.map(({ name, quantity, variant, category }) => [name, quantity, variant, category])).toEqual([
+    ['LEMON', '2', 'unwaxed', 'produce'], ['Chicken thighs', '400 g', 'boneless', 'chilled'], ['Potatoes', '500 g', 'baby', 'produce'],
+  ]);
+
+  await ingredients.getByRole('checkbox', { name: /Potatoes/ }).check();
+  state.items.pop();
+  state.failItem = 'Potatoes';
+  await ingredients.getByRole('button', { name: 'Add to Shopping List Pal' }).click();
+  await expect(ingredients.getByRole('status')).toContainText('retry');
+  state.tripId = 'trip-2';
+  state.failItem = '';
+  await ingredients.getByRole('button', { name: 'Add to Shopping List Pal' }).click();
+  await expect(ingredients.getByRole('status')).toContainText('That shopping list closed.');
+  expect(state.items.some(item => item.trip_id === 'trip-2')).toBe(false);
+});
+
+test('shows setup and offline states and renders the phone view in both themes', async ({ context, page }) => {
+  const state = await stub(context, [sample]);
+  state.schemaReady = false;
+  await page.goto('./#/meal-planner');
+  await expect(page.getByText(/Meal Planner isn’t set up yet/)).toBeVisible();
+  state.schemaReady = true;
+  await page.getByRole('button', { name: 'Retry' }).click();
+  await page.getByRole('button', { name: `Open ${sample.title}` }).click();
+  const menuButton = page.getByRole('button', { name: 'Open menu' });
+  const menu = page.getByRole('dialog', { name: 'Home Hub' });
+  async function theme(value: 'light' | 'dark') {
+    await menuButton.click();
+    await expect(menu.getByRole('link', { name: 'Meal Planner' })).toHaveAttribute('aria-current', 'page');
+    const themeSelect = menu.getByRole('combobox', { name: 'Theme' });
+    if (!await themeSelect.isVisible()) await menu.locator('summary').click();
+    await themeSelect.selectOption(value);
+    await menu.getByRole('button', { name: 'Close menu' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-theme', value);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    const dir = process.env.MEAL_SCREENSHOTS;
+    if (dir) await page.screenshot({ path: join(dir, `meal-planner-${value}-phone.png`), fullPage: true, animations: 'disabled' });
+  }
+  await theme('light');
+  await theme('dark');
+  await context.setOffline(true);
+  await expect(page.getByText('Connect to the internet to view Meal Planner.')).toBeVisible();
+  await expect(page.getByText(sample.title, { exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(sample.title);
+  await context.setOffline(false);
+  await expect(page.getByRole('heading', { name: sample.title })).toBeVisible();
+});
