@@ -15,7 +15,7 @@ Checked on 31 Dec 2026 with two real cards, both read on the live app:
 - **Spiced Scotch Egg** (newer layout, x2/x3/x4 table): all 10 x2 amounts, the basics and all 8 steps matched. Fixed afterwards: baking paper (equipment) was listed as an ingredient, and the first two reads timed out. Card reads now use Gemini's low thinking level with a longer timeout.
 - Step boxes now grow to show each multi-line step in full.
 
-Still to check: scan a newer-layout card again to confirm it reads first time without timing out.
+Rechecked after the fixes: the newer-layout card read first time, without baking paper.
 
 ## Ideas and deferred features
 
