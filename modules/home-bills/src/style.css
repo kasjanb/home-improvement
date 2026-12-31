@@ -12,6 +12,8 @@
 }
 .mod-home-bills .bills-toolbar label { flex: 1; min-width: 0; max-width: 230px; }
 .mod-home-bills .bills-toolbar button { flex: none; }
+.mod-home-bills .bills-category-button { justify-self: start; }
+.mod-home-bills .bills-category-button[data-bills="categories"] { margin-bottom: 14px; }
 .mod-home-bills label > :is(input, select) { display: block; margin-top: 3px; }
 .mod-home-bills .bills-card {
   background: var(--paper);
@@ -22,7 +24,7 @@
 .mod-home-bills .bills-gate button { margin-top: 8px; }
 .mod-home-bills .bills-overview {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin-bottom: 14px;
 }
@@ -39,6 +41,7 @@
 .mod-home-bills .bills-breakdown caption { text-align: left; padding-bottom: 5px; font-weight: 750; }
 .mod-home-bills .bills-breakdown :is(td, th) { padding: 6px clamp(4px, 2vw, 12px); text-align: right; }
 .mod-home-bills .bills-breakdown th:first-child { text-align: left; }
+.mod-home-bills .bills-breakdown th { overflow-wrap: anywhere; }
 .mod-home-bills .bills-breakdown tbody :is(td, th) { border-top: 1px solid var(--line); }
 .mod-home-bills .bills-breakdown td { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .mod-home-bills .bills-section { margin-top: 16px; }
@@ -57,8 +60,15 @@
   border-radius: 6px;
   padding: 2px 6px;
 }
-.mod-home-bills .bills-actions { display: flex; gap: 6px; margin-top: 6px; }
+.mod-home-bills .bills-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .mod-home-bills dialog { max-height: calc(100dvh - 24px); overflow-y: auto; }
 .mod-home-bills fieldset { border: 0; padding: 0; margin: 10px 0; display: grid; gap: 8px; min-inline-size: 0; }
 .mod-home-bills .bills-pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+.mod-home-bills .bills-pair > label:only-of-type { grid-column: 1 / -1; }
+.mod-home-bills .bills-pair:not(:has(> :not([hidden]))) { display: none; }
+.mod-home-bills .bills-help { color: var(--muted); font-size: .8rem; margin: 0; }
+.mod-home-bills summary { cursor: pointer; font-weight: 650; padding-block: 6px; }
+.mod-home-bills .bills-months { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.mod-home-bills .bills-months label { display: flex; align-items: center; gap: 4px; min-height: 34px; }
+.mod-home-bills .bills-months input { width: auto; margin: 0; }
 .mod-home-bills dialog .notice { margin: 8px 0; overflow-wrap: anywhere; }

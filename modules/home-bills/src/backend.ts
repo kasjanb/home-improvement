@@ -1,8 +1,9 @@
 import type { SupabaseClient } from '@home-improvement/shared/auth';
-import type { Bill, BillDetails, Payer, Snapshot } from './model';
+import type { Bill, BillDetails, Category, Payer, Snapshot } from './model';
 
 const billsTable = 'home_bills_bills';
 const payersTable = 'home_bills_payers';
+const categoriesTable = 'home_bills_categories';
 const pageSize = 500;
 
 export class BillsError extends Error {
@@ -25,11 +26,14 @@ export async function loadBills(client: SupabaseClient): Promise<Snapshot> {
   const { data, error } = await client.rpc('household_is_member');
   if (error) throw new BillsError(error.message, error.code);
   if (data !== true) throw new BillsError('Household approval required', 'unapproved');
-  const [bills, payers] = await Promise.all([
-    list<Bill>(client, billsTable, 'id,name,amount_pence,category,payer_id,payment_day,payment_month,reminder_kind,reminder_date'),
+  const [bills, payers, categories] = await Promise.all([
+    list<Bill>(client, billsTable,
+      'id,name,amount_pence,category_id,payer_id,payment_day,payment_month,reminder_kind,reminder_date,renewal_month,skipped_months,plan_start,plan_end,archived_at'),
     list<Payer>(client, payersTable, 'id,name'),
+    list<Category>(client, categoriesTable, 'id,name'),
   ]);
-  return { bills, payers: payers.sort((a, b) => a.name.localeCompare(b.name, 'en-GB')) };
+  const byName = (a: Category, b: Category) => a.name.localeCompare(b.name, 'en-GB');
+  return { bills, payers: payers.sort(byName), categories: categories.sort(byName) };
 }
 
 export async function addPayer(client: SupabaseClient, name: string): Promise<Payer> {
@@ -41,7 +45,7 @@ export async function addPayer(client: SupabaseClient, name: string): Promise<Pa
 export async function saveBill(client: SupabaseClient, id: string | null, details: BillDetails) {
   const table = client.from(billsTable);
   const operation = id === null ? table.insert(details) : table.update(details).eq('id', id);
-  const { data, error } = await operation.select('id').maybeSingle();
+  const { data, error } = await operation.select('id').maybeSingle<{ id: string }>();
   if (error) throw new BillsError(error.message, error.code);
   if (!data) throw new BillsError('No bill was saved', 'missing');
 }
@@ -50,4 +54,21 @@ export async function removeBill(client: SupabaseClient, id: string) {
   const { data, error } = await client.from(billsTable).delete().eq('id', id).select('id').maybeSingle();
   if (error) throw new BillsError(error.message, error.code);
   if (!data) throw new BillsError('No bill was removed', 'missing');
+}
+
+export async function archiveBill(client: SupabaseClient, id: string, archive: boolean) {
+  const { data, error } = await client.from(billsTable).update({ archived_at: archive ? new Date().toISOString() : null })
+    .eq('id', id).select('id').maybeSingle();
+  if (error) throw new BillsError(error.message, error.code);
+  if (!data) throw new BillsError('No bill archive status was changed', 'missing');
+}
+
+export async function changeCategory(client: SupabaseClient, id: string | null, name: string | null) {
+  const table = client.from(categoriesTable);
+  const operation = id === null ? table.insert({ name }) :
+    name === null ? table.delete().eq('id', id) : table.update({ name }).eq('id', id);
+  const { data, error } = await operation.select('id').maybeSingle<{ id: string }>();
+  if (error) throw new BillsError(error.message, error.code);
+  if (!data) throw new BillsError('No category was changed', 'missing');
+  return data.id;
 }
