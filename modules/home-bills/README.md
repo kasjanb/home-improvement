@@ -8,7 +8,7 @@ Optionally mark a date as **Review** or **Renewal**. The bill flags it as **Due 
 
 ## Supabase setup
 
-In the existing Home Hub Supabase project, open **SQL Editor → New query**, paste the entire [Home Bills migration](../../supabase/migrations/007_home_bills.sql) and click **Run** once. Then open [Home Bills](https://kasjanb.github.io/home-improvement/#/home-bills) using an approved Home Hub account. The migration adds Home Bills tables; it does not change existing modules' tables or approvals.
+The [Home Bills migration](../../supabase/migrations/007_home_bills.sql) applies automatically: merging it to `main` runs **Actions → Supabase migrations** (see [Database migrations](../../README.md#database-migrations)). Then open [Home Bills](https://kasjanb.github.io/home-improvement/#/home-bills) using an approved Home Hub account. The migration adds Home Bills tables; it does not change existing modules' tables or approvals.
 
 ## Tests and screenshots
 

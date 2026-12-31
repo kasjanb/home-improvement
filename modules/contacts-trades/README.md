@@ -8,4 +8,4 @@ After you’ve loaded the directory, Home Hub saves a copy on this device under 
 
 ## Set up the backend
 
-Apply [010 — Contacts & Trades](../../supabase/migrations/010_contacts_trades.sql) after any preceding unapplied migrations. In the [Home Hub Supabase SQL Editor](https://supabase.com/dashboard/project/yytbjoifwvcljsbjgvqg/sql/new), paste the complete SQL, click **Run** once, and reload Home Hub. The migration uses the existing household approvals; it doesn’t require another Google sign-in configuration.
+[010 — Contacts & Trades](../../supabase/migrations/010_contacts_trades.sql) applies automatically: merging it to `main` runs **Actions → Supabase migrations** (see [Database migrations](../../README.md#database-migrations)). Once that run is green, reload Home Hub. The migration uses the existing household approvals; it doesn’t require another Google sign-in configuration.

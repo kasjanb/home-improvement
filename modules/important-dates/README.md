@@ -6,7 +6,7 @@ The month list keeps each saved date. **Coming up** includes today and the next 
 
 ## Supabase setup
 
-In the existing Home Hub [Supabase SQL Editor](https://supabase.com/dashboard/project/yytbjoifwvcljsbjgvqg/sql/new), paste the complete [Important Dates migration](../../supabase/migrations/011_important_dates.sql) into a new query and click **Run** once. Then open [Important Dates](https://kasjanb.github.io/home-improvement/#/important-dates) from an approved account.
+The [Important Dates migration](../../supabase/migrations/011_important_dates.sql) applies automatically: merging it to `main` runs **Actions → Supabase migrations** (see [Database migrations](../../README.md#database-migrations)). Once that run is green, open [Important Dates](https://kasjanb.github.io/home-improvement/#/important-dates) from an approved account.
 
 ## Tests and screenshots
 

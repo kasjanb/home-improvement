@@ -29,7 +29,7 @@ Existing data stays where it is in Supabase. On a device that used the separate 
   - `tests/`: its database and phone tests
   - a README, and a `REVIEW.md` of features to check, add, remove or improve, plus ideas
 - `shared/` — The internal npm workspace `@home-improvement/shared`: the Supabase client and sign-in helpers, the module contract (`module.ts`), display settings, common styles and icons.
-- `supabase/migrations/` — One numbered sequence for the shared Supabase project. Never renumber or edit an applied migration.
+- `supabase/migrations/` — One numbered sequence for the shared Supabase project. These apply to production automatically when they're merged to `main` (see [Database migrations](#database-migrations)). Never renumber or edit an applied migration.
 
 ## Add a module
 
@@ -39,7 +39,7 @@ Existing data stays where it is in Supabase. On a device that used the separate 
    - `forgetOffline(user)`
 2. Scope every style rule under the module's root class, as the existing modules do, so modules don't restyle each other. Import common code from `@home-improvement/shared` rather than copying it.
 3. Add the module to the list in `hub/src/modules.ts`. That list sets the order on the main menu and in the slide-out menu.
-4. If the module uses Supabase, add its schema as the next numbered migration and use `public.household_is_member()` in its access policies. Never put a database password, secret key or service-role key in the repository or the build.
+4. If the module uses Supabase, add its schema as the next numbered migration (see [naming](#naming-rule)) and use `public.household_is_member()` in its access policies. Never put a database password, secret key or service-role key in the repository or the build.
 5. Add its README and `REVIEW.md`, and a row in the table above. Then run `npm install` from the root so the lockfile includes the new workspace.
 
 ## Supabase settings
@@ -50,7 +50,7 @@ Home Hub signs in from one address, `https://kasjanb.github.io/home-improvement/
 - Make sure **Redirect URLs** allows that address. `https://kasjanb.github.io/home-improvement/**` covers it, along with any future address on the site.
 - For local development, also add `http://localhost:5173/`.
 
-Approvals live in `public.household_members`. An existing Shopping List Pal project that has already applied migrations 001 and 002 needs only [003 — Shared household members](supabase/migrations/003_shared_household_members.sql): in Supabase, open **SQL Editor → New query**, paste the entire file and click **Run** once. It copies the approvals already in `shopping_members`. After that, manage approvals in `household_members` only. A fresh project should apply all migrations in order. See [the Shopping List Pal setup](modules/shopping-list-pal/README.md#set-up-the-backend) for the Google provider and first-time approvals.
+Approvals live in `public.household_members`. [003 — Shared household members](supabase/migrations/003_shared_household_members.sql) copied the approvals already in `shopping_members`. Manage approvals in `household_members` only. See [the Shopping List Pal setup](modules/shopping-list-pal/README.md#set-up-the-backend) for the Google provider and first-time approvals.
 
 ## Develop, test and deploy
 
@@ -62,3 +62,41 @@ Use Node.js 22 or later, and run `npm ci` from the root.
 - **Production build:** `npm run build:pages` writes the site to `site-build/`.
 
 Pushing to `main` runs `.github/workflows/pages.yml`, which tests everything and deploys the site to GitHub Pages. You can also run **Actions → Home Improvement Pages → Run workflow**. The Actions variables `SHOPPING_LIST_PAL_SUPABASE_URL` and `SHOPPING_LIST_PAL_SUPABASE_PUBLISHABLE_KEY` hold the shared project's public values. Their names stay as they are.
+
+## Database migrations
+
+Nobody runs migrations by hand in the SQL Editor any more. When a push to `main` adds or changes a file in `supabase/migrations/`, [`.github/workflows/supabase-migrations.yml`](.github/workflows/supabase-migrations.yml) (**Actions → Supabase migrations**) does this:
+
+1. **Check migrations.** The workflow checks the file names and runs the database tests (`npm run test:db --workspaces --if-present`). Those tests include the check that every UPDATE or DELETE has a WHERE clause, because Supabase's pg-safeupdate rejects one without it. If anything fails, nothing reaches production.
+2. **Apply to production.** The official Supabase CLI (pinned in the workflow) links to project `yytbjoifwvcljsbjgvqg` and runs `supabase db push`. It applies only the migrations that aren't yet in the project's migration history (`supabase_migrations.schema_migrations`). Each file runs in a transaction, so if it fails, nothing from that file is kept, the run turns red and GitHub emails the owner.
+
+Only one run can push at a time, and the workflow never runs for pull requests, so forks never see the secrets. It deploys separately from the Pages workflow: both start from the same push, and Pages doesn't wait for migrations. The migration run usually finishes first because it skips the phone tests. If a migration fails, the new site may be live but its new feature will report a missing function until the migration is fixed. Check **Actions → Supabase migrations** whenever a migration is merged.
+
+### Naming rule
+
+- Name files `NNN_snake_case.sql`, with exactly three digits, for example `013_garden_jobs.sql`. The CLI reads the digits before the first `_` as the version and compares versions as text, so the zero padding matters.
+- Rebase on `main` just before you push, and take the next free number. The workflow fails if two files share a number, or if a name doesn't match the pattern.
+- Don't use `supabase migration new`: its 14-digit timestamps would sort after every `NNN` file.
+- Never rename, renumber or edit a migration once it's on `main`. Fix things with a new migration.
+- If someone merges a lower number after a higher one has already been applied, the push stops with "Found local migration files to be inserted before the last migration". If the two migrations don't depend on each other, run **Actions → Supabase migrations → Run workflow** with **include_all** ticked. Otherwise, renumber the unapplied file to the next free number.
+
+### Secrets
+
+The workflow needs two repository secrets, under **Settings → Secrets and variables → Actions → Repository secrets**:
+
+| Secret | What it is |
+|---|---|
+| `SUPABASE_ACCESS_TOKEN` | A Supabase personal access token from [supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) |
+| `SUPABASE_DB_PASSWORD` | The project's database password (Supabase → **Project Settings → Database**, where you can reset it) |
+
+Never put these in the code, in an issue or in a chat. If the database password is reset, update `SUPABASE_DB_PASSWORD` too.
+
+### One-off baseline
+
+The first migrations were run by hand, so the project had no migration history. Before the first automatic push, the history must record what is already there, so that `db push` doesn't try to run those files again. Run **Actions → Supabase migrations → Run workflow** once with **baseline** ticked. Its default versions, `001`–`009`, are the ones confirmed live on 2026-12-31. For each version, the baseline step:
+
+- refuses to run if the history already has entries
+- checks read-only that each version's tables and functions exist in the live database, and stops if any is missing
+- runs `supabase migration repair --status applied` for exactly those versions, then pushes the rest (`010` onwards)
+
+Pushes before the baseline stop with an error instead of re-running old migrations.

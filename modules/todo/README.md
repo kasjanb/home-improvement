@@ -29,7 +29,7 @@ Ideas and things to review are kept in [the To Do review list](REVIEW.md).
 
 To Do uses Home Hub's Supabase project, Google sign-in and approved people. Approvals live in `public.household_members` (see [Supabase settings](../../README.md#supabase-settings)).
 
-In Supabase, open **SQL Editor → New query**. Paste the whole of each file below and click **Run** once per file, in this order. Migration 003 must already be applied. To Do needs no sign-in settings of its own.
+These migrations apply automatically, in order, when they're merged to `main` (see [Database migrations](../../README.md#database-migrations)). They need migration 003. To Do needs no sign-in settings of its own.
 
 1. [004 — To Do](../../supabase/migrations/004_todo.sql)
 2. [005 — Fix moving and deleting household tasks](../../supabase/migrations/005_todo_bump_where.sql)

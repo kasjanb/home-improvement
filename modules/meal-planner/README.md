@@ -6,4 +6,4 @@ Open a recipe, tick the ingredients you need, and tap **Add to Shopping List Pal
 
 ## Set up the database
 
-In the existing Home Hub project, open [Supabase SQL Editor](https://supabase.com/dashboard/project/yytbjoifwvcljsbjgvqg/sql/new). Start a new query, paste the complete [012 — Meal Planner migration](../../supabase/migrations/012_meal_planner.sql), and click **Run** once. Existing Google sign-in and household approvals still apply. The manual release needs no storage bucket, Edge Function or Gemini secret.
+The [012 — Meal Planner migration](../../supabase/migrations/012_meal_planner.sql) applies automatically: merging it to `main` runs **Actions → Supabase migrations** (see [Database migrations](../../README.md#database-migrations)). Existing Google sign-in and household approvals still apply. The manual release needs no storage bucket, Edge Function or Gemini secret.
