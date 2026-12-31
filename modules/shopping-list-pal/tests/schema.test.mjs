@@ -307,7 +307,7 @@ test('limits daily scans, saves a reviewed receipt once and learns confirmed rec
 
 test('finishing can carry unchecked items over to the next list while history keeps them', async () => {
   const { db, alice, bob, outsider, as, one } = await household([...base, '008_shopping_spending.sql',
-    '009_shopping_price_history.sql', '013_shopping_receipts.sql', '014_shopping_carry_over.sql', '018_shopping_list_suggestions.sql']);
+    '009_shopping_price_history.sql', '013_shopping_receipts.sql', '014_shopping_carry_over.sql', '019_shopping_list_suggestions.sql']);
   try {
     // Supabase rejects UPDATE/DELETE without WHERE on API requests; PGlite doesn't, so check the function bodies.
     const unsafe = (await db.query(`select proname, prosrc from pg_proc where pronamespace = 'public'::regnamespace and proname like 'shopping%'`)).rows
