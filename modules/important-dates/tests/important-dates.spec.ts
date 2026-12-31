@@ -72,8 +72,8 @@ test('groups dates by month and shows the exact upcoming window across New Year'
   const january = page.getByRole('region', { name: 'January' });
   const february = page.getByRole('region', { name: 'February' });
   const december = page.getByRole('region', { name: 'December' });
-  const januaryToggle = january.getByRole('button', { name: /January/ });
-  const decemberToggle = december.getByRole('button', { name: /December/ });
+  const januaryToggle = january.getByRole('button', { name: /^January\b/ });
+  const decemberToggle = december.getByRole('button', { name: /^December\b/ });
   await expect(januaryToggle).toHaveAttribute('aria-expanded', 'false');
   await expect(januaryToggle).toHaveAccessibleName('January 3 dates');
   await expect(january.getByRole('list', { includeHidden: true })).toBeHidden();
@@ -109,12 +109,12 @@ test('updates the default month after rollover without resetting explicit choice
   await backend(context, samples);
   await page.clock.setFixedTime(new Date(2026, 11, 31, 12));
   await page.goto('./#/important-dates');
-  const february = page.getByRole('button', { name: /February/ });
+  const february = page.getByRole('button', { name: /^February\b/ });
   await february.click();
   await page.clock.setFixedTime(new Date(2027, 0, 1, 12));
   await page.reload();
-  await expect(page.getByRole('button', { name: /January/ })).toHaveAttribute('aria-expanded', 'true');
-  await expect(page.getByRole('button', { name: /December/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(page.getByRole('button', { name: 'January', exact: true })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'December 1 date' })).toHaveAttribute('aria-expanded', 'false');
   await expect(february).toHaveAttribute('aria-expanded', 'true');
 });
 
