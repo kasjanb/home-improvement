@@ -281,6 +281,15 @@ test('colours due dates like traffic lights and sorts overdue first', async ({ c
   await page.getByRole('button', { name: 'Remove due date' }).click();
   await page.getByRole('button', { name: 'Save task' }).click();
   await expect(row(page, 'Next week, privately').locator('.due')).toHaveCount(0);
+
+  await page.getByRole('button', { name: 'Edit Next week, privately' }).click();
+  await dialog.getByLabel('List').selectOption('household');
+  await page.getByRole('button', { name: 'Save task' }).click();
+  await expect(page.getByText('Moved “Next week, privately” to Household tasks.')).toBeVisible();
+  await expect(row(page, 'Next week, privately')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Household' }).click();
+  await expect(row(page, 'Next week, privately')).toBeVisible();
+  expect(household.find('Next week, privately')).toMatchObject({ owner_id: null });
 });
 
 test('keeps offline ticks with their tap time', async ({ context, page }) => {

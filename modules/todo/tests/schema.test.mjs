@@ -18,9 +18,14 @@ test('household and private tasks: visibility, crossing off, archiving, moving a
       grant usage on schema auth to authenticated;
       create publication supabase_realtime;
     `);
-    for (const file of ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql', '004_todo.sql']) {
+    for (const file of ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql', '004_todo.sql', '005_todo_bump_where.sql']) {
       await db.exec(await readFile(new URL(`../../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
     }
+    // Supabase's pg-safeupdate rejects UPDATE/DELETE without WHERE on API requests; PGlite doesn't, so check the final function bodies.
+    const unsafe = (await db.query(`select proname, prosrc from pg_proc where pronamespace = 'public'::regnamespace`)).rows
+      .flatMap(({ proname, prosrc }) => (prosrc.match(/\b(update\s+public\.\w+\s+set|delete\s+from)\b[^;]*/gi) ?? [])
+        .filter(statement => !/\bwhere\b/i.test(statement)).map(statement => `${proname}: ${statement.trim()}`));
+    assert.deepEqual(unsafe, []);
     await db.query(`insert into auth.users values ($1, '{"full_name": "Alice Example"}'), ($2, '{"name": "Bob"}'), ($3, '{}')`, [alice, bob, outsider]);
     await db.query('insert into public.household_members values ($1), ($2)', [alice, bob]);
     const as = async id => {
