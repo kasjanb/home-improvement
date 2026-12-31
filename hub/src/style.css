@@ -41,6 +41,10 @@ p.hub-panel { padding: 14px 16px; color: var(--muted); }
 .drawer-links a { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 0 12px; border-radius: 12px; color: var(--action); font-weight: 720; text-decoration: none; }
 .drawer-links a[aria-current=page] { background: var(--soft); box-shadow: inset 3px 0 var(--action); }
 .drawer .display-settings { margin: 0; }
+.drawer-updates:has(button[hidden]) { display: none; }
+.drawer-updates .secondary { width: 100%; }
+#hub-update-status { color: var(--muted); font-size: .82rem; margin: 8px 0 0; }
+#hub-update-status:empty { margin: 0; }
 .drawer-account { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
 .drawer-account p:not(.error) { color: var(--muted); font-size: .82rem; margin-bottom: 8px; overflow-wrap: anywhere; }
 .drawer-account .secondary { width: 100%; }

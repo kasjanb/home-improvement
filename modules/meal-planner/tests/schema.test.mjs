@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { authSessions } from '../../../shared/tests/auth-fixture.mjs';
 
 test('only approved household accounts share validated recipes and preserve step order', async () => {
   const db = new PGlite();
@@ -17,6 +18,7 @@ test('only approved household accounts share validated recipes and preserve step
       $$;
       grant usage on schema auth to authenticated;
       create publication supabase_realtime;
+      ${authSessions}
     `);
     const migrations = new URL('../../../supabase/migrations/', import.meta.url);
     for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {
@@ -86,6 +88,7 @@ test('card and receipt scans have separate daily allowances, and only the server
       $$;
       grant usage on schema auth to authenticated;
       create publication supabase_realtime;
+      ${authSessions}
     `);
     const migrations = new URL('../../../supabase/migrations/', import.meta.url);
     for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {

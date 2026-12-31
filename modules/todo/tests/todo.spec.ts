@@ -63,7 +63,7 @@ function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateRespo
       await context.addInitScript(userId => {
         if (sessionStorage.getItem('mock-session-seeded')) return;
         const expire = Math.floor(Date.now() / 1000) + 3600 * 24 * 365;
-        const claims = btoa(JSON.stringify({ exp: expire, sub: userId, role: 'authenticated' }));
+        const claims = btoa(JSON.stringify({ exp: expire, sub: userId, session_id: userId, role: 'authenticated' }));
         localStorage.setItem('home-hub-auth', JSON.stringify({
           access_token: `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${claims}.stub`,
           token_type: 'bearer', refresh_token: 'stub', expires_at: expire, expires_in: 3600,
@@ -101,6 +101,7 @@ function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateRespo
         if (request.method() === 'OPTIONS' || url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers });
         const rpc = url.pathname.split('/').pop();
         if (rpc === 'household_is_member') return reply(member);
+        if (rpc === 'household_session') return reply({ member, remaining_ms: 28_800_000 });
         if (rpc === 'todo_snapshot') {
           if (!member) return reply({ member: false, me, tasks: [], history: [], people: [] });
           return reply({

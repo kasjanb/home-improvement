@@ -18,7 +18,7 @@ async function backend(context: BrowserContext, starting: Contact[] = fixtures) 
   const state = { contacts: structuredClone(starting), schemaReady: true, approved: true };
   const authUser = { id: user, email: 'directory@example.com', aud: 'authenticated', user_metadata: {}, app_metadata: {} };
   const expires = Math.floor(Date.now() / 1000) + 86400 * 365 * 5;
-  const claims = Buffer.from(JSON.stringify({ exp: expires, sub: user, role: 'authenticated' })).toString('base64url');
+  const claims = Buffer.from(JSON.stringify({ exp: expires, sub: user, session_id: user, role: 'authenticated' })).toString('base64url');
   await context.addInitScript(session => {
     if (!localStorage.getItem('contacts-test-seeded')) {
       localStorage.setItem('contacts-test-seeded', '1');
@@ -35,6 +35,7 @@ async function backend(context: BrowserContext, starting: Contact[] = fixtures) 
     const reply = (json: unknown, status = 200) => route.fulfill({ json, headers, status });
     if (method === 'OPTIONS' || url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers });
     if (url.pathname === '/auth/v1/user') return reply(authUser);
+    if (url.pathname.endsWith('/household_session')) return reply({ member: state.approved, remaining_ms: 28_800_000 });
     if (url.pathname.endsWith('/household_is_member')) return reply(state.approved);
     if (url.pathname.endsWith('/contacts_trades_contacts')) {
       if (!state.schemaReady) return reply({ code: 'PGRST205', message: 'Table not found' }, 404);
@@ -159,7 +160,10 @@ test('distinguishes a missing migration from access that was revoked', async ({ 
   await expect(page.getByRole('heading', { name: 'Cedar Lane Surgery' })).toBeVisible();
   state.approved = false;
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-  await expect(page.getByText(/An approved Home Hub account is required/)).toBeVisible();
+  await expect(page.getByText(/hasn’t been approved for the household/)).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Cedar Lane Surgery' })).toHaveCount(0);
-  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), cacheKey)).toBeNull();
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText(/Couldn’t verify your sign-in/)).toBeVisible();
 });

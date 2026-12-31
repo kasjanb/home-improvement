@@ -23,7 +23,7 @@ async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item
   };
   const authUser = { id: user, email: 'recipe-test@example.com', aud: 'authenticated', user_metadata: {}, app_metadata: {} };
   const expires = Math.floor(Date.now() / 1000) + 86400;
-  const claims = Buffer.from(JSON.stringify({ exp: expires, sub: user, role: 'authenticated' })).toString('base64url');
+  const claims = Buffer.from(JSON.stringify({ exp: expires, sub: user, session_id: user, role: 'authenticated' })).toString('base64url');
   await context.addInitScript(session => {
     if (!localStorage.getItem('home-hub-auth')) localStorage.setItem('home-hub-auth', JSON.stringify(session));
   }, {
@@ -38,6 +38,7 @@ async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item
     const reply = (json: unknown, status = 200) => route.fulfill({ json, status, headers });
     if (verb === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.pathname === '/auth/v1/user') return reply(authUser);
+    if (name === 'household_session') return reply({ member: true, remaining_ms: 28_800_000 });
     if (name === 'household_is_member') return reply(true);
     if (url.pathname === '/functions/v1/scan-receipt') {
       state.scans.push(request.postDataJSON());

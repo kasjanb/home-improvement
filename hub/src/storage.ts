@@ -1,11 +1,9 @@
 // Everything is stored per origin, so Home Hub can pick up what the separate apps saved on this device.
 export const authKey = 'home-hub-auth';
 export const themeKey = 'home-hub:theme';
-const accountKey = 'home-hub:last-account';
 const returnKey = 'home-hub:return';
 const legacyAuth = ['todo-auth', 'shopping-list-pal-auth'];
 const legacyThemes = ['todo:theme', 'shopping-list-pal:theme'];
-const legacyAccounts = ['todo:last-account', 'shopping-list-pal:last-account'];
 
 function expiry(raw: string | null) {
   try {
@@ -31,32 +29,6 @@ export function adoptLegacyStorage() {
     }
   } catch (error) {
     console.error('Adopting saved app data failed', error);
-  }
-}
-
-/** The last account confirmed as an approved household member on this device. */
-export function approvedAccount() {
-  try {
-    return localStorage.getItem(accountKey) ?? legacyAccounts.map(key => localStorage.getItem(key)).find(Boolean) ?? null;
-  } catch (error) {
-    console.error('Reading the saved account failed', error);
-    return null;
-  }
-}
-
-export function rememberApproved(user: string) {
-  try {
-    localStorage.setItem(accountKey, user);
-  } catch (error) {
-    console.error('Saving the approved account failed', error);
-  }
-}
-
-export function forgetApproved(user: string) {
-  try {
-    for (const key of [accountKey, ...legacyAccounts]) if (localStorage.getItem(key) === user) localStorage.removeItem(key);
-  } catch (error) {
-    console.error('Clearing the saved account failed', error);
   }
 }
 

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { authSessions } from '../../../shared/tests/auth-fixture.mjs';
 
 test('approved members share bills and payer labels; database enforces valid bills', async () => {
   const db = new PGlite();
@@ -16,6 +17,7 @@ test('approved members share bills and payer labels; database enforces valid bil
       $$;
       grant usage on schema auth to authenticated;
       create publication supabase_realtime;
+      ${authSessions}
     `);
     const migrations = new URL('../../../supabase/migrations/', import.meta.url);
     for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {

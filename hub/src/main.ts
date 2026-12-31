@@ -1,16 +1,16 @@
-import { createHouseholdClient, observeHouseholdAccount, readGoogleRedirectError, signInWithGoogle } from '@home-improvement/shared/auth';
+import { createHouseholdClient, readGoogleRedirectError, signInWithGoogle } from '@home-improvement/shared/auth';
 import { setupDisplay } from '@home-improvement/shared/display';
 import { svgIcon } from '@home-improvement/shared/icons';
 import type { ModuleDefinition, ModuleImplementation, MountedModule } from '@home-improvement/shared/module';
 import { modules } from './modules';
-import {
-  adoptLegacyStorage, approvedAccount, authKey, forgetApproved, rememberApproved, restoreReturnRoute, saveReturnRoute, themeKey,
-} from './storage';
+import { watchSession, type Access } from './session';
+import { adoptLegacyStorage, authKey, restoreReturnRoute, saveReturnRoute, themeKey } from './storage';
+import { setupUpdates } from './updates';
 import { hubIcon, renderFrame } from './view';
 import '@home-improvement/shared/styles.css';
 import './style.css';
 
-type Phase = 'setup' | 'starting' | 'signed-out' | 'checking' | 'check-failed' | 'denied' | 'ready';
+type Phase = 'setup' | 'starting' | Access['phase'];
 
 adoptLegacyStorage();
 restoreReturnRoute();
@@ -26,21 +26,16 @@ const container = el('hub-module');
 
 let phase: Phase = client ? 'starting' : 'setup';
 let account: { id: string; confirmed: boolean } | null = null;
-let verified: string | null = null;
 let active: { id: string; instance: MountedModule } | null = null;
 let mounting = 0;
-let checks = 0;
 let authError = readGoogleRedirectError();
-let email = '';
-
-function showAccount() {
-  el('hub-account-name').textContent = email ? `Signed in as ${email}` : 'Signed in with Google';
-}
 
 function currentModule(): ModuleDefinition | null {
   const id = location.hash.replace(/^#\/?/, '').split(/[/?]/)[0];
   return modules.find(module => module.id === id) ?? null;
 }
+
+const updates = setupUpdates(() => !currentModule());
 
 function unmountModule() {
   mounting++;
@@ -81,8 +76,9 @@ function update() {
     if (phase === 'setup') gate('This deployment still needs its Supabase project URL and publishable client key.');
     else if (phase === 'starting') gate('Opening Home Hub…');
     else if (phase === 'signed-out') gate('Sign in with an approved Google account to open your household modules.', { signIn: true });
-    else if (phase === 'checking') gate('Checking your household access…');
-    else if (phase === 'check-failed') gate('Couldn’t check your household access. Reconnect and retry.', { retry: true, signOut: true });
+    else if (phase === 'expired') gate('Your eight-hour session ended. Sign in with Google again to continue.', { signIn: true });
+    else if (phase === 'expiring') gate('Your eight-hour session ended. Reconnect or retry to finish signing out.', { retry: true });
+    else if (phase === 'check-failed') gate('Couldn’t verify your sign-in and household access. Reconnect and retry.', { retry: true, signOut: signedIn });
     else gate('This Google account hasn’t been approved for the household. Ask the owner to add it, then retry.', { retry: true, signOut: true });
     return;
   }
@@ -118,60 +114,26 @@ async function implementations() {
   return loaded.filter((implementation): implementation is ModuleImplementation => !!implementation);
 }
 
-async function forgetUser(user: string) {
-  forgetApproved(user);
-  for (const implementation of await implementations()) implementation.forgetOffline(user);
-}
-
-async function checkApproval(user: string) {
-  if (!client) return;
-  const check = ++checks;
-  const { data, error } = await client.rpc('household_is_member');
-  if (check !== checks || account?.id !== user) return;
-  if (error) {
-    console.error('Checking household access failed', error);
-    // Without the shared approvals function each module still checks access itself.
-    if (error.code === 'PGRST202') phase = 'ready';
-    else if (phase !== 'ready') phase = 'check-failed';
-  } else if (data === true) {
-    verified = user;
-    rememberApproved(user);
-    phase = 'ready';
-  } else {
-    forgetApproved(user);
-    phase = 'denied';
-  }
-  update();
-}
-
-function onAccount(id: string | null, confirmed: boolean) {
-  const previous = account?.id ?? null;
-  if (id !== previous) {
-    unmountModule();
-    verified = null;
-    if (previous) void forgetUser(previous);
-  }
-  if (!id) {
+function onAccess(access: Access) {
+  const previous = account;
+  if ('user' in access) {
+    account = { id: access.user.id, confirmed: access.online };
+    const email = access.user.email;
+    el('hub-account-name').textContent = email ? `Signed in as ${email}` : 'Signed in with Google';
+    authError = '';
+  } else if (access.phase !== 'check-failed') {
     account = null;
-    phase = 'signed-out';
-    update();
-    return;
   }
-  const wasConfirmed = id === previous && !!account?.confirmed;
-  account = { id, confirmed };
-  showAccount();
-  if (confirmed) authError = '';
-  // A cached account is only offered offline, and only after it was approved on this device.
-  if (!confirmed || approvedAccount() === id) phase = 'ready';
-  else if (phase !== 'ready') phase = 'checking';
+  if (account?.id !== previous?.id) unmountModule();
+  phase = access.phase;
   update();
-  if (confirmed && !wasConfirmed) active?.instance.authenticate();
-  if (confirmed && verified !== id) void checkApproval(id);
+  if (account?.confirmed && !previous?.confirmed) active?.instance.authenticate();
 }
 
 window.addEventListener('hashchange', () => {
   if (menu.open) menu.close();
   update();
+  updates.routeChanged();
 });
 button('hub-menu-open').onclick = () => menu.showModal();
 button('hub-menu-close').onclick = () => menu.close();
@@ -179,21 +141,10 @@ menu.addEventListener('click', event => {
   if (event.target === menu) menu.close();
   else if ((event.target as Element).closest('a[href]')) menu.close();
 });
-button('hub-retry').onclick = () => {
-  if (account?.confirmed) {
-    phase = 'checking';
-    update();
-    void checkApproval(account.id);
-  }
-};
-
 if (client) {
   const db = client;
-  const session = observeHouseholdAccount(db, onAccount, approvedAccount);
-  db.auth.onAuthStateChange((_event, current) => {
-    email = current?.user.email ?? '';
-    showAccount();
-  });
+  const session = watchSession(db, authKey, onAccess);
+  button('hub-retry').onclick = session.recheck;
 
   button('hub-signin').onclick = async () => {
     if (!navigator.onLine) {
@@ -216,21 +167,23 @@ if (client) {
   const signOut = async () => {
     const user = account?.id;
     if (!user) return;
-    const pending = (await implementations()).reduce((total, implementation) => total + implementation.pendingOffline(user), 0);
+    const loaded = await implementations();
+    const pending = loaded.reduce((total, implementation) => total + implementation.pendingOffline(user), 0);
     if (pending && !window.confirm(`Sign out and discard ${pending === 1 ? 'a change that hasn’t' : `${pending} changes that haven’t`} synced?`)) return;
     const problem = el('hub-signout-error');
     problem.hidden = true;
     const { error } = await db.auth.signOut({ scope: 'local' });
     if (error) {
       console.error('Sign-out returned an error', error);
-      if (session.signedIn()) {
+      if ((await db.auth.getSession()).data.session) {
         problem.textContent = 'Couldn’t sign out. Please try again.';
         problem.hidden = false;
         return;
       }
       authError = 'Signed out on this device. The server couldn’t be reached.';
-      onAccount(null, false);
+      onAccess({ phase: 'signed-out' });
     }
+    for (const implementation of loaded) implementation.forgetOffline(user);
     if (menu.open) menu.close();
   };
   button('hub-signout').onclick = button('hub-gate-signout').onclick = () => void signOut();

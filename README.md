@@ -11,14 +11,15 @@ Platform ideas are kept in [the Home Hub review list](hub/REVIEW.md).
 
 ## Using Home Hub
 
-- **One sign-in.** Sign in once with Google. Home Hub checks that the account is an approved household member (`public.household_members`) before opening any module. Signing out from the menu signs you out of every module and clears this device's saved data. If a module still has changes waiting to sync, Home Hub asks before it discards them.
+- **One sign-in for up to eight hours.** Sign in once with Google. Home Hub verifies the session and household approval at launch, when the app returns to the foreground, and on reconnect. Offline, it only opens previously approved sessions before their saved deadline. At eight hours the app locks, signs the current session out on Supabase (or retries on reconnect), and asks you to sign in again. Automatic expiry keeps saved changes for the same account. Signing out yourself from the menu clears this device's saved data; Home Hub asks first if there are changes waiting to sync.
 - **Menu.** Every page has a menu button in the top-left corner. It slides out a menu with **Main menu**, every module, **Settings** and **Sign out**. Settings covers the **System**, **Light** or **Dark** theme, and **Full screen** in browsers that support it. On iPhone, Settings shows how to add Home Hub to the Home Screen instead.
 - **Addresses.** Modules open at `#/<module>`, for example [`…/home-improvement/#/todo`](https://kasjanb.github.io/home-improvement/#/todo). The old app addresses, `…/shopping-list-pal/` and `…/todo/`, redirect there.
 - **Install and offline.** Install Home Hub once. On iPhone, use **Safari → Share → Add to Home Screen**. On Android Chrome, use **Install app**. Every module is cached with the app, so after you've opened a module online on a device, it reopens offline and works as its README describes.
+- **Updates.** Home Hub checks online at launch, when you return to the app or Main menu, and when you reconnect. You can also select **Menu → Check for updates**. Finish any unsaved work, then select **Update now** from Main menu; this reloads the app without signing out or clearing queued offline changes. If you're still on a build from before this control was added, close all Home Hub tabs and the installed app, then reopen it once.
 
 ### Moving from the separate apps
 
-Existing data stays where it is in Supabase. On a device that used the separate apps, Home Hub takes over their sign-in, theme and any changes waiting to sync, so nobody needs to sign in again. Old Home Screen icons still work: they open Home Hub, and their old offline copy removes itself. They keep the old name and icon, so it's tidier to delete them and add Home Hub to the Home Screen once.
+Existing data stays where it is in Supabase. On a device that used the separate apps, Home Hub takes over their theme, any changes waiting to sync, and any sign-in that's still within its eight-hour window. Old Home Screen icons still work: they open Home Hub, and their old offline copy removes itself. They keep the old name and icon, so it's tidier to delete them and add Home Hub to the Home Screen once.
 
 ## Repository layout
 
@@ -51,6 +52,12 @@ Home Hub signs in from one address, `https://kasjanb.github.io/home-improvement/
 - For local development, also add `http://localhost:5173/`.
 
 Approvals live in `public.household_members`. [003 — Shared household members](supabase/migrations/003_shared_household_members.sql) copied the approvals already in `shopping_members`. Manage approvals in `household_members` only. See [the Shopping List Pal setup](modules/shopping-list-pal/README.md#set-up-the-backend) for the Google provider and first-time approvals.
+
+### Session lifetime
+
+[Supabase Auth](https://supabase.com/docs/guides/auth/sessions) normally issues a short-lived access JWT (one hour by default) and rotates its refresh token without a fixed session lifetime. JWT renewal does not start a new eight-hour window. Home Hub's [session migration](supabase/migrations/020_household_session_lifetime.sql) uses the original Supabase session creation time to enforce eight hours on household data requests on **any plan**, even if an access JWT has not expired. It also rejects revoked sessions and users whose household approval has been removed. If a device is offline or closed at the cutoff, Supabase cannot receive its sign-out request; Home Hub blocks access and attempts sign-out when the device comes online and the app is open.
+
+Supabase-native time-boxing is **Pro and above** and takes effect only at the next refresh; an already-issued JWT can outlive it. No paid setting is required for Home Hub's household data cutoff. To also stop refreshes at eight hours even if Home Hub never reconnects, check the project's organization under **Supabase Dashboard → Organization → Billing**. On Pro or higher, open the project, go to **Authentication → Sessions**, set **Time-box user sessions** to `8` hours, and select **Save changes**. Leave **JWT expiry** at one hour (`3600` seconds) unless you have a separate reason to change it. On Free, this native control isn't available. The project's current plan and dashboard settings are not recorded in this repository.
 
 ## Develop, test and deploy
 

@@ -29,6 +29,10 @@ export function renderFrame(root: HTMLElement, modules: ModuleDefinition[]) {
         </ul>
       </nav>
       ${displaySettings()}
+      <div class="drawer-updates">
+        <button id="hub-update-check" class="secondary" type="button" hidden>Check for updates</button>
+        <p id="hub-update-status" role="status"></p>
+      </div>
       <div id="hub-account" class="drawer-account" hidden>
         <p id="hub-account-name"></p>
         <button id="hub-signout" class="secondary" type="button">${icon('logout', 18)} Sign out</button>
@@ -36,6 +40,10 @@ export function renderFrame(root: HTMLElement, modules: ModuleDefinition[]) {
       </div>
     </dialog>
     <main>
+      <section id="hub-update" class="hub-panel" aria-label="Home Hub update" hidden>
+        <p id="hub-update-message" role="status"></p>
+        <button id="hub-update-apply" class="primary" type="button">Update now</button>
+      </section>
       <section id="hub-gate" class="hub-panel" hidden>
         <p class="eyebrow">HOME HUB</p>
         <h2>Everything for home, in one place.</h2>

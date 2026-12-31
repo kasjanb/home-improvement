@@ -26,7 +26,8 @@ export default defineConfig(({ mode }) => {
   return {
     base: './',
     plugins: [VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
+      injectRegister: null,
       manifest: {
         id: './',
         name: 'Home Hub',
@@ -45,6 +46,7 @@ export default defineConfig(({ mode }) => {
         })),
       },
       workbox: {
+        clientsClaim: true,
         globPatterns: ['**/*.{html,js,css,svg,png,webmanifest}'],
         globIgnores: legacyApps.map(app => `${app}/sw.js`),
         navigateFallback: 'index.html',

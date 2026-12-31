@@ -156,7 +156,7 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
       await context.addInitScript(userId => {
         if (sessionStorage.getItem('mock-session-seeded')) return;
         const expire = Math.floor(Date.now() / 1000) + 3600;
-        const claims = btoa(JSON.stringify({ exp: expire, sub: userId, role: 'authenticated' }));
+        const claims = btoa(JSON.stringify({ exp: expire, sub: userId, session_id: userId, role: 'authenticated' }));
         localStorage.setItem('home-hub-auth', JSON.stringify({
           access_token: `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.${claims}.stub`,
           token_type: 'bearer', refresh_token: 'stub', expires_at: expire, expires_in: 3600,
@@ -193,6 +193,7 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
         const reply = (json: unknown, status = 200) => route.fulfill({ json, status, headers });
         if (request.method() === 'OPTIONS' || url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers });
         if (url.pathname.endsWith('/household_is_member')) return reply(who !== 'outsider');
+        if (url.pathname.endsWith('/household_session')) return reply({ member: who !== 'outsider', remaining_ms: 28_800_000 });
         if (url.pathname.endsWith('/shopping_snapshot')) {
           return reply(who === 'outsider'
             ? { member: false, tripId: null, items: [], history: [] }

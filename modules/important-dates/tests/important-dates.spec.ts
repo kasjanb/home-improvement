@@ -18,7 +18,7 @@ async function backend(context: BrowserContext, initial: ImportantDate[] = [], o
   let sequence = 0;
   const authUser = { id: user, email: 'dates@example.com', aud: 'authenticated', user_metadata: {}, app_metadata: {} };
   const expires = Math.floor(Date.now() / 1000) + 86400 * 365 * 5;
-  const claims = Buffer.from(JSON.stringify({ exp: expires, sub: user, role: 'authenticated' })).toString('base64');
+  const claims = Buffer.from(JSON.stringify({ exp: expires, sub: user, session_id: user, role: 'authenticated' })).toString('base64url');
   await context.addInitScript(session => {
     if (!localStorage.getItem('home-hub-auth')) localStorage.setItem('home-hub-auth', JSON.stringify(session));
   }, {
@@ -33,6 +33,7 @@ async function backend(context: BrowserContext, initial: ImportantDate[] = [], o
     const reply = (json: unknown, status = 200) => route.fulfill({ json, headers, status });
     if (verb === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.pathname === '/auth/v1/user') return reply(authUser);
+    if (table === 'household_session') return reply({ member: true, remaining_ms: 28_800_000 });
     if (table === 'household_is_member') return reply(true);
     if (table === 'important_dates') {
       if (!options.schemaReady) return reply({ code: 'PGRST205', message: 'Table not found' }, 404);
