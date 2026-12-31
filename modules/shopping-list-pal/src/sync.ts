@@ -42,6 +42,8 @@ export class ShopSync {
   ready = false;
   live = false;
   problem = '';
+  /** Increases after every successful server snapshot, so related views know to reload. */
+  version = 0;
   private readonly queue = new Map<string, Toggle>();
   private channel?: RealtimeChannel;
   private closed = false;
@@ -196,6 +198,7 @@ export class ShopSync {
       this.ready = true;
       this.problem = '';
       this.snapshot = snapshot;
+      this.version++;
       if (!snapshot.member) {
         this.queue.clear();
         this.clearCache();

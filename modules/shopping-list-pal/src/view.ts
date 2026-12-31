@@ -1,5 +1,8 @@
 import { icon, svgIcon } from '@home-improvement/shared/icons';
 import { categories, type Category, type Item, type Snapshot, type Trip } from './model';
+import { date, esc } from './text';
+import type { SpendLine, TripSpend } from './spending';
+import { lineDetail, reconcileText, spendSummary, tripDay, tripPriceList } from './spend-view';
 
 const paths = {
   basket: '<path d="m8 10 4-6 4 6M3 10h18l-2 9a2 2 0 0 1-2 1H7a2 2 0 0 1-2-1zM9 15l2 2 4-4"/>',
@@ -13,10 +16,6 @@ function shoppingIcon(name: keyof typeof paths, size = 20) {
   return svgIcon(paths[name], size);
 }
 
-const escaped: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-export const esc = (value: string) => value.replace(/[&<>"']/g, char => escaped[char]);
-
-export const date = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' });
 
 export function renderShell(root: HTMLElement) {
   root.innerHTML = `
@@ -33,6 +32,7 @@ export function renderShell(root: HTMLElement) {
         </nav>
         <div class="statusline"><span id="sync-state" role="status"></span> <button id="retry" type="button" hidden>Retry</button></div>
         <p id="notice" class="notice" role="status" hidden></p>
+        <button type="button" id="finish-prompt" class="primary spend-prompt" hidden>${icon('plus', 17)} Add what you paid</button>
         <section id="list-page" aria-labelledby="list-heading">
           <section class="summary">
             <p class="eyebrow">THE WEEKLY SHOP</p>
@@ -67,8 +67,9 @@ export function renderShell(root: HTMLElement) {
           <section class="summary">
             <p class="eyebrow">THE WEEKLY SHOP</p>
             <h2 id="history-heading">Trip history</h2>
-            <p>Look back at what you bought and what you skipped.</p>
+            <p>Look back at what you bought, skipped and spent.</p>
           </section>
+          <section id="budget" class="budget" aria-label="Spending totals"></section>
           <div id="history"></div>
         </section>
       </div>
@@ -81,6 +82,9 @@ export function renderShell(root: HTMLElement) {
             <button type="submit" value="finish" class="primary">Finish trip</button>
           </div>
         </form>
+      </dialog>
+      <dialog id="spend-dialog" class="sheet" aria-labelledby="spend-title">
+        <form id="spend-form" novalidate></form>
       </dialog>
       <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-description">
         <form method="dialog">
@@ -121,21 +125,52 @@ export function renderItems(el: HTMLElement, items: Item[], editable: boolean, p
   if (focused) el.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
+export interface HistorySpend {
+  enabled: boolean;
+  online: boolean;
+  byTrip: Map<string, TripSpend>;
+  lines: SpendLine[] | null;
+}
+
+function tripFooter(trip: Trip, spend: TripSpend | undefined, history: HistorySpend) {
+  if (!history.enabled) return '';
+  const summary = spend ? reconcileText(spend.paid_pence, spend.lines_pence, spend.adjust_pence, spend.complete, spend.line_count) : '';
+  return `<div class="trip-spend">${summary ? `<p>${esc(summary)}</p>` : ''}
+    <button type="button" class="secondary" data-spend="${esc(trip.id)}" ${history.online ? '' : 'disabled'}>
+      ${icon(spend ? 'edit' : 'plus', 16)} ${spend ? 'Edit spending' : 'Add spending'}</button></div>`;
+}
+
 export function renderHistory(
   el: HTMLElement, snapshot: Snapshot, opened: string | null, items: Item[] | null, status: string,
+  history: HistorySpend,
 ) {
   const focused = document.activeElement?.getAttribute('data-focus');
-  el.innerHTML = snapshot.history.map((trip: Trip) => {
+  const trips = [...snapshot.history].sort((a, b) =>
+    tripDay(b, history.byTrip.get(b.id)).getTime() - tripDay(a, history.byTrip.get(a.id)).getTime()
+    || Date.parse(b.completed_at) - Date.parse(a.completed_at));
+  el.innerHTML = trips.map((trip: Trip) => {
     const selected = opened === trip.id;
+    const spend = history.byTrip.get(trip.id);
+    const logged = spend?.logged || (trip.total === 0 && !!spend);
+    const picked = logged ? 'Logged shop' : `${trip.bought} of ${trip.total} picked up`;
+    const money = history.enabled ? `<small class="trip-money${spend ? '' : ' missing'}">${esc(spendSummary(spend))}</small>` : '';
+    const prices = items && history.lines ? tripPriceList(items, history.lines) : null;
     return `<article class="trip">
       <button type="button" class="trip-heading" data-trip="${esc(trip.id)}" data-focus="trip-${esc(trip.id)}" aria-expanded="${selected}">
         <span class="category-icon">${icon('history', 18)}</span>
-        <span><strong>${date.format(new Date(trip.completed_at))}</strong><small>${trip.bought} of ${trip.total} picked up</small></span>
+        <span><strong>${date.format(tripDay(trip, spend))}</strong><small>${picked}</small>${money}</span>
         ${icon('arrow', 19)}
       </button>
-      ${selected ? (items ? `<ul>${items.map(item => `<li><span class="result ${item.checked ? 'bought' : ''}">
+      ${selected ? (items ? `${items.length ? `<ul>${items.map(item => {
+        const line = prices?.byItem.get(item.id);
+        return `<li><span class="result ${item.checked ? 'bought' : ''}">
         ${item.checked ? icon('check', 16) : '–'}</span>${itemInfo(item)}
-        <span class="trip-result">${item.checked ? 'Bought' : 'Skipped'}</span></li>`).join('')}</ul>`
+        <span class="trip-result">${item.checked ? 'Bought' : 'Skipped'}${line ? `<span class="price">${esc(lineDetail(line))}</span>` : ''}</span></li>`;
+      }).join('')}</ul>` : ''}
+        ${prices?.extras.length ? `<h4 class="extras-title">${logged ? 'Items' : 'Extras'}</h4><ul>${prices.extras.map(line => `<li>
+          <span class="result bought">${icon('plus', 15)}</span><span class="item-info"><span class="item-name">${esc(line.label)}</span></span>
+          <span class="trip-result"><span class="price">${esc(lineDetail(line))}</span></span></li>`).join('')}</ul>` : ''}
+        ${tripFooter(trip, spend, history)}`
         : `<p class="history-status" role="status">${esc(status)}</p>`) : ''}
     </article>`;
   }).join('') || `<div class="empty"><span>${icon('history', 25)}</span><h3>No trips yet</h3><p>Your completed shopping trips will appear here.</p></div>`;

@@ -93,3 +93,68 @@
 .mod-shopping .trip .result { width: 20px; flex: 0 0 20px; text-align: center; color: var(--muted); }
 .mod-shopping .trip .result.bought { color: var(--bought); }
 .mod-shopping .history-status { padding: 12px; }
+.mod-shopping .spend-prompt { width: 100%; margin: 0 0 10px; }
+.mod-shopping .budget { margin: 13px 0 11px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 12px; }
+.mod-shopping .totals { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mod-shopping .period { background: var(--produce); border-radius: 12px; padding: 9px 11px; }
+.mod-shopping .period small, .mod-shopping .period span { display: block; color: var(--muted); font-size: .76rem; font-weight: 700; }
+.mod-shopping .period strong { display: block; font-size: 1.35rem; font-variant-numeric: tabular-nums; }
+.mod-shopping .coverage, .mod-shopping .budget-setup { color: var(--muted); font-size: .8rem; margin: 8px 2px 0; }
+.mod-shopping #log-shop { width: 100%; margin-top: 10px; }
+.mod-shopping .trip-money { color: var(--action); font-weight: 700; }
+.mod-shopping .trip-money.missing { color: var(--muted); font-weight: 500; }
+.mod-shopping .trip .price { display: block; color: var(--ink); font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.mod-shopping .extras-title { margin: 0; padding: 7px 11px 0; font-size: .78rem; color: var(--muted); border-top: 1px solid var(--row-rule); }
+.mod-shopping .trip-spend { padding: 9px 11px 11px; border-top: 1px solid var(--row-rule); }
+.mod-shopping .trip-spend p { margin: 0 0 8px; font-size: .84rem; color: var(--muted); }
+.mod-shopping .trip-spend button { width: 100%; }
+dialog.sheet { width: min(480px, calc(100vw - 16px)); max-height: calc(100dvh - 16px); padding: 16px 14px; overscroll-behavior: contain; }
+dialog.sheet h2 { margin: 0; }
+dialog.sheet .spend-sub { margin: 3px 0 10px; color: var(--muted); font-size: .85rem; }
+dialog.sheet fieldset { border: 0; margin: 0 0 8px; padding: 0; min-width: 0; }
+dialog.sheet legend { font-size: .82rem; font-weight: 730; margin-bottom: 4px; }
+dialog.sheet .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+dialog.sheet .chip { display: inline-flex; align-items: center; min-height: 40px; padding: 0 13px; border: 1px solid var(--control-line); border-radius: 20px; font-size: .88rem; cursor: pointer; }
+dialog.sheet .chip input { position: absolute; opacity: 0; width: 1px; height: 1px; min-height: 0; }
+dialog.sheet .chip:has(input:checked) { background: var(--primary-fill); border-color: var(--primary-fill); color: var(--primary-ink); }
+dialog.sheet .chip:has(input:focus-visible) { outline: 3px solid var(--focus); outline-offset: 2px; }
+dialog.sheet #spend-other-store { margin-top: 6px; }
+dialog.sheet .spend-main { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 8px; align-items: end; }
+dialog.sheet .money-input { display: flex; align-items: center; gap: 4px; margin-top: 3px; border: 1px solid var(--field-line); border-radius: 10px; background: var(--field); color: var(--field-ink); padding-left: 9px; }
+dialog.sheet .money-input input { border: 0; background: transparent; padding-left: 0; font-variant-numeric: tabular-nums; }
+dialog.sheet .money-input:focus-within { outline: 3px solid var(--focus); outline-offset: 2px; }
+dialog.sheet .money-input input:focus-visible { outline: 0; }
+dialog.sheet .paid .money-input { font-size: 1.35rem; font-weight: 750; }
+dialog.sheet .hint { display: block; margin: 5px 0 9px; color: var(--muted); font-size: .76rem; font-weight: 500; }
+dialog.sheet #spend-date { margin-top: 3px; }
+dialog.sheet #spend-prices { border-top: 1px solid var(--line); padding-top: 4px; }
+dialog.sheet #spend-prices > summary { display: flex; align-items: center; gap: 6px; min-height: 44px; font-weight: 730; color: var(--action); cursor: pointer; }
+dialog.sheet .price-rows { list-style: none; margin: 0; padding: 0; }
+dialog.sheet .price-row { display: grid; grid-template-columns: minmax(0, 1fr) 96px 36px; align-items: center; gap: 6px; padding: 5px 0; border-bottom: 1px solid var(--row-rule); }
+dialog.sheet .price-row.extra { grid-template-columns: minmax(0, 1fr) 96px 36px 32px; }
+dialog.sheet .price-row .money-input { margin: 0; }
+dialog.sheet .item-info { min-width: 0; }
+dialog.sheet .item-name { font-weight: 650; overflow-wrap: anywhere; }
+dialog.sheet .variant { display: block; color: var(--muted); font-size: .74rem; }
+dialog.sheet .row-more { display: contents; }
+dialog.sheet .row-more > summary { display: grid; place-items: center; height: 36px; border-radius: 9px; color: var(--muted); cursor: pointer; list-style: none; }
+dialog.sheet .row-more > summary::-webkit-details-marker { display: none; }
+dialog.sheet .row-more[open] > summary { background: var(--soft); color: var(--action); }
+dialog.sheet .row-fields { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 2px 0 6px; }
+dialog.sheet .row-fields label:nth-child(3), dialog.sheet .row-fields label:nth-child(4) { grid-column: 1 / -1; }
+dialog.sheet .row-fields input, dialog.sheet .row-fields select { margin-top: 2px; }
+dialog.sheet [data-remove-extra] { color: var(--red); min-height: 36px; }
+dialog.sheet .extras-heading { margin: 10px 0 0; font-size: .82rem; }
+dialog.sheet #add-extra { min-height: 44px; color: var(--action); }
+dialog.sheet .adjust { margin-top: 6px; }
+dialog.sheet .adjust .hint { margin: 1px 0 0; }
+dialog.sheet .check { display: flex; align-items: center; gap: 9px; min-height: 44px; font-weight: 600; }
+dialog.sheet .check input { width: 22px; min-height: 22px; flex: 0 0 22px; accent-color: var(--primary-fill); }
+dialog.sheet .reconcile { margin: 8px 0; font-size: .84rem; font-weight: 650; }
+dialog.sheet .reconcile:empty { display: none; }
+dialog.sheet .notice { margin: 0 0 10px; }
+dialog.sheet .remove { width: 100%; margin-top: 6px; color: var(--red); }
+dialog.sheet .price-row .money-input { grid-row: 1; grid-column: 2; }
+dialog.sheet .price-row .row-more > summary { grid-row: 1; grid-column: 3; }
+dialog.sheet .price-row [data-remove-extra] { grid-row: 1; grid-column: 4; }
+dialog.sheet .price-row .row-fields { grid-row: 2; }

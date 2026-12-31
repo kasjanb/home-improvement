@@ -88,3 +88,110 @@ test('only members can use the shared list; completed trips are immutable', asyn
     await db.close();
   }
 });
+
+async function household(migrations) {
+  const db = new PGlite();
+  const [alice, bob, outsider] = [1, 2, 3].map(n => `00000000-0000-4000-8000-00000000000${n}`);
+  await db.exec(`
+    create role anon;
+    create role authenticated;
+    create schema auth;
+    create table auth.users (id uuid primary key);
+    create function auth.uid() returns uuid language sql stable as $$
+      select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+    $$;
+    grant usage on schema auth to authenticated;
+    create publication supabase_realtime;
+  `);
+  for (const filename of migrations) {
+    await db.exec(await readFile(new URL(`../../../supabase/migrations/${filename}`, import.meta.url), 'utf8'));
+  }
+  for (const id of [alice, bob, outsider]) await db.query('insert into auth.users values ($1)', [id]);
+  for (const id of [alice, bob]) await db.query('insert into public.household_members values ($1)', [id]);
+  const as = async id => {
+    await db.exec('reset role; set role authenticated;');
+    await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
+  };
+  const one = async (sql, params) => (await db.query(sql, params)).rows[0];
+  return { db, alice, bob, outsider, as, one };
+}
+
+const base = ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql'];
+const save = 'select public.shopping_save_spend($1, $2, $3, $4, $5, $6, $7, $8, $9) as revision';
+
+test('records trip spending with week and month totals for members only', async () => {
+  const { db, alice, bob, outsider, as, one } = await household([...base, '008_shopping_spending.sql']);
+  try {
+    await as(alice);
+    const snapshot = async () => (await one('select public.shopping_snapshot() as data')).data;
+    const trip = (await snapshot()).tripId;
+    await db.query("select public.shopping_save_item($1, null, 'Lemons', '2', 'Unwaxed', 'produce')", [trip]);
+    await db.query("select public.shopping_save_item($1, null, 'Salmon', '', '', 'chilled')", [trip]);
+    const [lemons, salmon] = (await snapshot()).items.map(item => item.id);
+    await assert.rejects(db.query(save, [trip, 0, false, "Sainsbury's", '2026-03-30', 500, 0, false, '[]']), { code: 'SL006' });
+    await db.query('select public.shopping_finish($1, true)', [trip]);
+    const next = (await snapshot()).tripId;
+    await db.query("select public.shopping_save_item($1, null, 'Pears', '', '', 'produce')", [next]);
+    const pears = (await snapshot()).items[0].id;
+
+    await assert.rejects(db.query(save, [trip, 0, false, "Sainsbury's", '2026-03-30', null, 0, false, '[]']), { code: 'SL007' });
+    await assert.rejects(db.query(save, [trip, 0, false, "Sainsbury's", '2026-03-30', null, 0, false,
+      JSON.stringify([{ item_id: pears, amount_pence: 100 }])]), { code: 'SL003' });
+    const lines = [
+      { item_id: lemons, amount_pence: 130, quantity: 2, unit: 'each' },
+      { item_id: salmon, amount_pence: 450, saving_pence: 50 },
+      { label: 'Flowers', category: 'other', amount_pence: 400 },
+    ];
+    assert.equal((await one(save, [trip, 0, false, "sainsbury's ", '2026-03-30', 5240, 0, false, JSON.stringify(lines)])).revision, 1);
+    await as(bob);
+    await assert.rejects(db.query(save, [trip, 0, false, 'M&S', '2026-03-30', 5000, 0, false, '[]']), { code: 'SL005' });
+    assert.equal((await one(save, [trip, 1, false, "Sainsbury's", '2026-03-30', 5240, 0, false, JSON.stringify(lines)])).revision, 2);
+    assert.equal((await one('select count(*)::int as n from public.shopping_stores')).n, 2);
+    assert.equal((await one('select spend_revision::int as n from public.shopping_trips where id = $1', [trip])).n, 2);
+    const detail = (await one('select public.shopping_trip_spend($1) as data', [trip])).data;
+    assert.deepEqual(detail.lines.map(line => [line.label, line.variant, line.amount_pence, Number(line.quantity)]),
+      [['Lemons', 'Unwaxed', 130, 2], ['Salmon', '', 450, 1], ['Flowers', '', 400, 1]]);
+    await assert.rejects(db.query('update public.shopping_spend set paid_pence = 1 where trip_id = $1', [trip]), { code: '42501' });
+
+    // An extra with the same wording as a list item shares the exact product identity.
+    const logged = '00000000-0000-4000-8000-0000000000aa';
+    const extra = [{ label: ' lemons ', variant: 'UNWAXED', category: 'produce', amount_pence: 140 }];
+    assert.equal((await one(save, [logged, 0, true, 'Co-op', '2026-04-05', null, -20, true, JSON.stringify(extra)])).revision, 1);
+    await assert.rejects(db.query(save, [logged, 0, true, 'Co-op', '2026-04-05', null, -20, true, JSON.stringify(extra)]), { code: 'SL005' });
+    assert.equal((await one('select count(distinct product_id)::int as n from public.shopping_purchases where label ilike $1', ['%lemons%'])).n, 1);
+
+    // Without a receipt date, a trip finished at 23:30 UTC on Sunday 29 March is Monday in British Summer Time.
+    await db.query('select public.shopping_finish($1, true)', [next]);
+    const late = async time => {
+      await db.exec('reset role');
+      await db.query('update public.shopping_trips set completed_at = $2 where id = $1', [next, time]);
+      await as(alice);
+    };
+    const spendingOn = async day => (await one('select public.shopping_spending($1) as data', [day])).data;
+    await late('2026-03-29T23:30:00Z');
+    const spending = await spendingOn('2026-04-02');
+    assert.deepEqual(spending.week, { from: '2026-03-30', to: '2026-04-05', spent_pence: 5240 + 120, counted: 2, partial: 0, partial_pence: 0, unrecorded: 1 });
+    assert.deepEqual([spending.month.from, spending.month.spent_pence, spending.month.unrecorded], ['2026-04-01', 120, 0]);
+    assert.deepEqual(spending.stores.slice(0, 2), ['Co-op', "Sainsbury's"]);
+    assert.equal(spending.last_store, 'Co-op');
+    assert.equal(spending.trips.find(entry => entry.trip_id === logged).counted_pence, 120);
+    await late('2026-03-29T22:30:00Z');
+    assert.equal((await spendingOn('2026-04-02')).week.unrecorded, 0);
+    assert.deepEqual([(await spendingOn('2026-03-29')).week.from, (await spendingOn('2026-03-29')).week.unrecorded], ['2026-03-23', 1]);
+
+    await db.query('select public.shopping_delete_spend($1, 1)', [logged]);
+    assert.equal((await one('select count(*)::int as n from public.shopping_trips where id = $1', [logged])).n, 0);
+    await db.query('select public.shopping_delete_spend($1, 2)', [trip]);
+    assert.equal((await one('select count(*)::int as n from public.shopping_trips where id = $1', [trip])).n, 1);
+    assert.deepEqual((await one("select public.shopping_spending('2026-04-02') as data")).data.trips, []);
+
+    await as(outsider);
+    await assert.rejects(db.query(save, [trip, 0, false, 'M&S', '2026-03-30', 100, 0, false, '[]']), { code: '42501' });
+    const hidden = (await one("select public.shopping_spending('2026-04-02') as data")).data;
+    assert.deepEqual([hidden.trips, hidden.stores, hidden.week.unrecorded], [[], [], 0]);
+    await db.exec('reset role; set role anon;');
+    await assert.rejects(db.query("select public.shopping_spending()"), { code: '42501' });
+  } finally {
+    await db.close();
+  }
+});

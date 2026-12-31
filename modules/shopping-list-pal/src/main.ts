@@ -2,7 +2,11 @@ import { approvalGate } from '@home-improvement/shared/auth';
 import type { ModuleSession, MountedModule } from '@home-improvement/shared/module';
 import { ShopError } from './backend';
 import { categories, splitDictation, suggestCategory, type Category, type Item } from './model';
+import { londonDate, parsePence, penceInput } from './money';
+import { spendingApi, spendingMissing, type SpendLine } from './spending';
+import { extraRow, readSpendEditor, reconcileText, renderBudget, renderSpendEditor, type SpendingState } from './spend-view';
 import { forgetOffline, pendingOffline, ShopSync } from './sync';
+import { date } from './text';
 import { renderHistory, renderItems, renderShell } from './view';
 import './style.css';
 
@@ -18,6 +22,16 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   const form = el<HTMLFormElement>('add-form');
   const dialog = el<HTMLDialogElement>('finish-dialog');
   const removeDialog = el<HTMLDialogElement>('remove-dialog');
+  const spendDialog = el<HTMLDialogElement>('spend-dialog');
+  const spendForm = el<HTMLFormElement>('spend-form');
+  const spendApi = spendingApi(session.client);
+  let spending: SpendingState = { status: 'loading', data: null };
+  let spendSeen = -1;
+  let spendRequest = 0;
+  let historyLines: SpendLine[] | null = null;
+  let promptTrip: string | null = null;
+  let editor: { trip: string; log: boolean; revision: number; items: Item[] } | null = null;
+  let spendBusy = false;
   let shop: ShopSync | null = null;
   let tab: 'list' | 'history' = 'list';
   let busy = false;
@@ -59,6 +73,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     }
     el('gate').hidden = true;
     el('shop').hidden = false;
+    if (shop.ready && shop.version !== spendSeen) void loadSpending();
     const items = shop.items;
     const canEdit = shop.ready && !!snapshot.tripId && !busy;
     const state = el('sync-state');
@@ -69,6 +84,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
         : shop.live ? 'Shared household list' : 'Connected · checking for updates';
     button('retry').hidden = !shop.problem && (shop.live || !shop.ready);
     showNotice(notice);
+    button('finish-prompt').hidden = !promptTrip || spending.status !== 'ready' || !shop.ready;
     button('list-tab').setAttribute('aria-pressed', String(tab === 'list'));
     button('history-tab').setAttribute('aria-pressed', String(tab === 'history'));
     el('list-page').hidden = tab !== 'list';
@@ -88,7 +104,12 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       button('finish').disabled = !canEdit || !items.length || !!shop.pending;
       button('finish').title = shop.pending ? 'Wait for checkmarks to sync before finishing' : '';
     } else {
-      renderHistory(el('history'), snapshot, opened, historyItems, historyStatus);
+      renderBudget(el('budget'), spending, shop.ready);
+      renderHistory(el('history'), snapshot, opened, historyItems, historyStatus, {
+        enabled: spending.status === 'ready', online: shop.ready,
+        byTrip: new Map((spending.data?.trips ?? []).map(trip => [trip.trip_id, trip])),
+        lines: historyLines,
+      });
     }
   }
 
@@ -176,6 +197,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       return;
     }
     busy = true;
+    promptTrip = null;
     showNotice('');
     render();
     try {
@@ -212,6 +234,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       return;
     }
     busy = true;
+    promptTrip = null;
     showNotice('');
     render();
     try {
@@ -266,7 +289,10 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     render();
     try {
       await current.api.finish(trip, confirmed);
-      if (shop === current) showNotice('Trip saved. Your next list is ready.');
+      if (shop === current) {
+        promptTrip = trip;
+        showNotice('Trip saved. Your next list is ready.');
+      }
     } catch (error) {
       if (shop === current) {
         if (error instanceof ShopError && error.code === 'SL002') confirmFinish(trip);
@@ -284,18 +310,30 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
 
   el('history').onclick = async event => {
     if (!(event.target instanceof Element) || !shop) return;
+    const spendTrip = event.target.closest<HTMLElement>('[data-spend]')?.dataset.spend;
+    if (spendTrip) { void openEditor(spendTrip); return; }
     const id = event.target.closest<HTMLElement>('[data-trip]')?.dataset.trip;
     if (!id) return;
     const current = shop;
     const version = ++historyVersion;
     opened = opened === id && historyItems ? null : id;
     historyItems = null;
+    historyLines = null;
     historyStatus = current.ready ? 'Loading trip…' : 'Reconnect, then tap this trip to load its items.';
     render();
     if (!opened || !current.ready) return;
     try {
-      const items = await current.api.tripItems(id);
-      if (version === historyVersion) historyItems = items;
+      const [items, lines] = await Promise.all([
+        current.api.tripItems(id),
+        spending.status === 'ready' ? spendApi.tripLines(id).catch(error => {
+          console.error('Loading trip prices failed', error);
+          return null;
+        }) : null,
+      ]);
+      if (version === historyVersion) {
+        historyItems = items;
+        historyLines = lines;
+      }
     } catch (error) {
       if (version === historyVersion) historyStatus = 'Couldn’t load the trip. Tap it to retry.';
       console.error('Loading shopping trip failed', error);
@@ -355,6 +393,216 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     };
   }
 
+  async function loadSpending() {
+    const current = shop;
+    if (!current) return;
+    spendSeen = current.version;
+    const request = ++spendRequest;
+    const trip = opened;
+    try {
+      const [data, lines] = await Promise.all([
+        spendApi.spending(),
+        trip && historyItems ? spendApi.tripLines(trip) : null,
+      ]);
+      if (request !== spendRequest || shop !== current) return;
+      spending = { status: 'ready', data };
+      if (trip && trip === opened && lines) historyLines = lines;
+    } catch (error) {
+      if (request !== spendRequest || shop !== current) return;
+      if (spendingMissing(error)) spending = { status: 'missing', data: null };
+      else {
+        spending = { status: 'error', data: spending.data };
+        console.error('Loading shopping spending failed', error);
+      }
+    }
+    render();
+  }
+
+  function spendError(message: string) {
+    const alert = spendForm.querySelector<HTMLElement>('#spend-error');
+    if (!alert) return;
+    alert.textContent = message;
+    alert.hidden = !message;
+  }
+
+  function updateReconcile() {
+    if (!editor) return;
+    const result = readSpendEditor(spendForm, editor.items, true);
+    const text = spendForm.querySelector<HTMLElement>('#spend-reconcile')!;
+    text.textContent = result.ok ? reconcileText(result.paid, result.itemised, result.adjust, result.complete, result.lines.length) : '';
+  }
+
+  async function openEditor(tripId: string | null) {
+    const current = shop;
+    const data = spending.data;
+    if (!current?.ready || spending.status !== 'ready' || !data || spendBusy) {
+      showNotice('Reconnect before recording spending.');
+      render();
+      return;
+    }
+    const spend = tripId ? data.trips.find(trip => trip.trip_id === tripId) : undefined;
+    const trip = tripId ? current.snapshot?.history.find(entry => entry.id === tripId) : undefined;
+    let items: Item[] = [];
+    let lines: SpendLine[] = [];
+    if (tripId) {
+      if (!trip) return;
+      spendBusy = true;
+      try {
+        [items, lines] = await Promise.all([current.api.tripItems(tripId), spend ? spendApi.tripLines(tripId) : []]);
+      } catch (error) {
+        if (shop === current) showNotice('Couldn’t open the trip. Reconnect and try again.');
+        console.error('Opening trip spending failed', error);
+        return;
+      } finally {
+        spendBusy = false;
+      }
+    }
+    if (shop !== current) return;
+    const today = londonDate();
+    const logged = !tripId || !!spend?.logged;
+    editor = { trip: tripId ?? crypto.randomUUID(), log: !tripId, revision: spend?.revision ?? 0, items };
+    if (promptTrip === tripId) promptTrip = null;
+    renderSpendEditor(spendForm, {
+      title: !tripId ? 'Log a shop' : spend ? 'Edit spending' : 'Add spending',
+      subtitle: !trip ? 'For extra shopping that wasn’t on the list, or a trip to another store.'
+        : logged ? 'Logged shop' : `Trip finished ${date.format(new Date(trip.completed_at))} · ${items.length} ${items.length === 1 ? 'item' : 'items'}`,
+      stores: data.stores, store: spend?.store ?? data.last_store ?? data.stores[0] ?? '',
+      date: spend?.purchased_on ?? (trip ? londonDate(trip.completed_at) : today), maxDate: today,
+      paid: spend?.paid_pence ?? null, adjust: spend?.adjust_pence ?? 0, complete: spend?.complete ?? false,
+      items, lines, canDelete: !!spend, log: logged,
+    });
+    updateReconcile();
+    render();
+    if (!spendDialog.open) spendDialog.showModal();
+    spendForm.querySelector<HTMLInputElement>('#spend-paid')?.focus();
+  }
+
+  function spendMessage(error: unknown) {
+    if (spendingMissing(error)) return 'Spending isn’t switched on yet. The list owner needs to run the spending database update.';
+    if (error instanceof ShopError && error.code === 'SL005') return 'This spending was changed on the other phone. Cancel and reopen it to see their version.';
+    if (error instanceof ShopError && error.code === 'SL003') return 'An item on this trip is no longer available. Cancel and reopen the trip.';
+    if (error instanceof ShopError && ['SL006', 'SL007'].includes(error.code)) return error.message;
+    if (error instanceof ShopError && error.retryable) return 'Couldn’t reach the server. Your entries are kept — reconnect and tap Save again.';
+    return 'Couldn’t save the spending. Your entries are kept — please try again.';
+  }
+
+  async function saveSpend() {
+    const current = shop;
+    const target = editor;
+    if (!target || spendBusy) return;
+    if (!current?.ready) {
+      spendError('You’re offline. Your entries are kept — reconnect and tap Save again.');
+      return;
+    }
+    const result = readSpendEditor(spendForm, target.items);
+    if (!result.ok) {
+      spendError(result.message);
+      result.focus?.focus();
+      return;
+    }
+    spendBusy = true;
+    spendError('');
+    const save = spendForm.querySelector<HTMLButtonElement>('#spend-save')!;
+    save.disabled = true;
+    save.textContent = 'Saving…';
+    try {
+      await spendApi.save({
+        trip: target.trip, revision: target.revision, log: target.log, store: result.store,
+        purchased_on: result.date, paid_pence: result.paid, adjust_pence: result.adjust,
+        complete: result.complete, lines: result.lines,
+      });
+      if (editor === target) {
+        editor = null;
+        spendDialog.close();
+      }
+      if (promptTrip === target.trip) promptTrip = null;
+      showNotice(target.log ? 'Shop logged.' : 'Spending saved.');
+      if (shop === current) await loadSpending();
+    } catch (error) {
+      if (editor === target) spendError(spendMessage(error));
+      console.error('Saving shopping spending failed', error);
+    } finally {
+      spendBusy = false;
+      save.disabled = false;
+      save.textContent = 'Save spending';
+    }
+  }
+
+  async function deleteSpend(confirm: HTMLButtonElement) {
+    const current = shop;
+    const target = editor;
+    if (!target || spendBusy || !current?.ready) return;
+    if (!confirm.dataset.armed) {
+      confirm.dataset.armed = 'true';
+      confirm.textContent = target.items.length ? 'Tap again to delete this spending' : 'Tap again to delete this shop';
+      return;
+    }
+    spendBusy = true;
+    try {
+      await spendApi.remove(target.trip, target.revision);
+      if (editor === target) {
+        editor = null;
+        spendDialog.close();
+      }
+      if (opened === target.trip && !target.items.length) opened = null;
+      showNotice('Spending deleted.');
+      if (shop === current) await loadSpending();
+    } catch (error) {
+      if (editor === target) spendError(spendMessage(error));
+      console.error('Deleting shopping spending failed', error);
+    } finally {
+      spendBusy = false;
+    }
+  }
+
+  spendForm.onsubmit = event => {
+    event.preventDefault();
+    void saveSpend();
+  };
+  spendForm.oninput = updateReconcile;
+  spendForm.onchange = event => {
+    if (event.target instanceof HTMLInputElement && event.target.name === 'store') {
+      const other = spendForm.querySelector<HTMLInputElement>('#spend-other-store')!;
+      other.hidden = !!event.target.value;
+      if (!event.target.value) other.focus();
+    } else if (event.target instanceof HTMLInputElement && event.target.hasAttribute('data-money')) {
+      const pence = parsePence(event.target.value, event.target.id === 'spend-adjust');
+      if (typeof pence === 'number') event.target.value = penceInput(pence);
+    }
+    updateReconcile();
+  };
+  spendForm.onkeydown = event => {
+    if (event.key !== 'Enter' || !(event.target instanceof HTMLInputElement) || event.target.type === 'checkbox') return;
+    // Enter moves to the next field rather than saving a half-entered receipt.
+    event.preventDefault();
+    const fields = [...spendForm.querySelectorAll<HTMLInputElement>('input:not([type=radio]):not([type=checkbox]):not([hidden])')]
+      .filter(field => field.offsetParent !== null && !field.closest('details:not([open])'));
+    fields[fields.indexOf(event.target) + 1]?.focus();
+  };
+  spendForm.onclick = event => {
+    if (!(event.target instanceof Element)) return;
+    const target = event.target.closest('button');
+    if (!target) return;
+    if (target.id === 'spend-cancel') spendDialog.close();
+    else if (target.id === 'spend-delete') void deleteSpend(target);
+    else if (target.id === 'add-extra') {
+      const list = spendForm.querySelector('#spend-extras')!;
+      list.insertAdjacentHTML('beforeend', extraRow());
+      list.querySelector<HTMLInputElement>('li:last-child [data-label]')?.focus();
+    } else if (target.hasAttribute('data-remove-extra')) {
+      target.closest('li')?.remove();
+      updateReconcile();
+    }
+  };
+  spendDialog.onclose = () => {
+    editor = null;
+    spendForm.replaceChildren();
+  };
+  el('budget').onclick = event => {
+    if (event.target instanceof Element && event.target.closest('#log-shop')) void openEditor(null);
+  };
+  button('finish-prompt').onclick = () => { if (promptTrip) void openEditor(promptTrip); };
+
   resetForm();
   shop = new ShopSync(session.client, session.user, session.authenticated, render, showNotice);
   shop.start();
@@ -367,7 +615,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       stopDictation();
       shop?.dispose(false);
       shop = null;
-      for (const open of [dialog, removeDialog]) if (open.open) open.close();
+      for (const open of [dialog, removeDialog, spendDialog]) if (open.open) open.close();
       root.replaceChildren();
       root.classList.remove('mod-shopping');
     },
