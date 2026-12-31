@@ -7,9 +7,23 @@ import './style.css';
 export const pendingOffline = (_user: string) => 0;
 export const forgetOffline = (_user: string) => {};
 
+const monthPreferenceKey = 'home-hub:important-dates:expanded-months';
+
+function loadMonthPreferences(): (boolean | undefined)[] {
+  try {
+    const raw = localStorage.getItem(monthPreferenceKey);
+    const saved: unknown = raw === null ? [] : JSON.parse(raw);
+    return Array.isArray(saved) ? saved.map(value => typeof value === 'boolean' ? value : undefined) : [];
+  } catch (error) {
+    console.error('Reading Important Dates month preferences failed', error);
+    return [];
+  }
+}
+
 export function mount(root: HTMLElement, session: ModuleSession): MountedModule {
   root.classList.add('mod-important-dates');
   renderShell(root);
+  const expandedMonths = loadMonthPreferences();
   const el = <T extends HTMLElement = HTMLElement>(key: string) => root.querySelector<T>(`[data-dates="${key}"]`)!;
   const button = (key: string) => el<HTMLButtonElement>(key);
   const form = el<HTMLFormElement>('form');
@@ -24,6 +38,15 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   let editing: ImportantDate | null = null;
   let busy = false;
   const online = () => authenticated && navigator.onLine;
+
+  function rememberMonth(monthIndex: number, expanded: boolean) {
+    expandedMonths[monthIndex] = expanded;
+    try {
+      localStorage.setItem(monthPreferenceKey, JSON.stringify(expandedMonths));
+    } catch (error) {
+      console.error('Saving Important Dates month preferences failed', error);
+    }
+  }
 
   function message(key: string, text: string) {
     const target = el(key);
@@ -57,7 +80,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       const data = await loadDates(session.client);
       if (!mounted || request !== revision) return;
       entries = data;
-      renderDates(el('results'), data, new Date());
+      renderDates(el('results'), data, new Date(), expandedMonths, rememberMonth);
       el('gate').hidden = true;
       el('content').hidden = false;
     } catch (error) {

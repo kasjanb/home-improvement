@@ -2,7 +2,7 @@
 
 Open **Important Dates** from the Home Hub menu. All approved household members can add, edit and remove the same birthdays, anniversaries and other dates. Pick a day and month, and optionally enter the original year to show the age or anniversary number at the next occurrence.
 
-The month list keeps each saved date. **Coming up** includes today and the next 30 days. February 29 dates are observed on February 28 in non-leap years, but still appear as February 29 in the month list. The module needs a connection and does not store entries offline or send notifications.
+Tap a month heading to expand or collapse its dates. By default, the current month is open and other months show a count. The browser remembers any months you open or close on this device. **Coming up** includes today and the next 30 days, even if those months are collapsed. February 29 dates are observed on February 28 in non-leap years, but still appear as February 29 in the month list. The module needs a connection and does not store entries offline or send notifications.
 
 ## Supabase setup
 

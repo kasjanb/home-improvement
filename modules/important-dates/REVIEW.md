@@ -2,7 +2,7 @@
 
 ## Features to check
 
-- Check the month list, form and countdown on iPhone and Android in both themes.
+- Check the month toggles, collapsed counts, remembered choices, form and countdown on iPhone and Android in both themes.
 - Check that both approved household members can manage the same entries.
 
 ## Features to add
@@ -12,7 +12,7 @@
 
 ## Features to remove or improve
 
-- Review whether the 30-day window works well and whether long month lists need a month jump.
+- Review whether the 30-day window works well and whether a month jump would still help with the collapsible month list.
 - Consider offline viewing only if the household wants dates stored on the device.
 
 ## Ideas

@@ -21,6 +21,33 @@
 .mod-important-dates .dates-gate button { margin-top: 8px; }
 .mod-important-dates .dates-section { margin: 0 0 18px; }
 .mod-important-dates .dates-section h2 { font-size: 1.4rem; margin-bottom: 5px; }
+.mod-important-dates .dates-month-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--paper);
+  text-align: start;
+}
+.mod-important-dates .dates-month-toggle > :first-child { flex: 1; }
+.mod-important-dates .dates-month-count {
+  color: var(--muted);
+  font-size: .86rem;
+  font-weight: 500;
+}
+.mod-important-dates .dates-month-chevron {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+.mod-important-dates .dates-month-toggle[aria-expanded="true"] .dates-month-chevron { transform: rotate(225deg); }
 .mod-important-dates .dates-list { list-style: none; margin: 0; padding: 0; }
 .mod-important-dates .dates-row {
   display: flex;

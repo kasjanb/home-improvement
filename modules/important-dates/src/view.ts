@@ -54,7 +54,8 @@ function node<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, clas
   return element;
 }
 
-export function renderDates(root: HTMLElement, dates: ImportantDate[], now: Date) {
+export function renderDates(root: HTMLElement, dates: ImportantDate[], now: Date,
+  expandedMonths: readonly (boolean | undefined)[], rememberMonth: (monthIndex: number, expanded: boolean) => void) {
   const entries = [...dates].sort((a, b) => a.month - b.month || a.day - b.day || a.label.localeCompare(b.label))
     .map(entry => ({ entry, ...nextOccurrence(entry, now) }));
   const upcoming = entries.filter(entry => entry.days <= 30).sort((a, b) => a.days - b.days);
@@ -105,8 +106,36 @@ export function renderDates(root: HTMLElement, dates: ImportantDate[], now: Date
   for (const [index, month] of months.entries()) {
     const items = entries.filter(({ entry }) => entry.month === index + 1);
     if (!items.length) continue;
-    const monthSection = section(month, `dates-month-${index + 1}`);
-    monthSection.append(list(items, false));
+    const id = `dates-month-${index + 1}`;
+    const monthSection = node('section', undefined, 'dates-section');
+    const heading = node('h2', undefined, 'dates-month-heading');
+    const toggle = node('button', undefined, 'dates-month-toggle');
+    const title = node('span', month);
+    const count = node('span', `${items.length} ${items.length === 1 ? 'date' : 'dates'}`, 'dates-month-count');
+    const chevron = node('span', undefined, 'dates-month-chevron');
+    const rows = list(items, false);
+
+    title.id = id;
+    monthSection.setAttribute('aria-labelledby', id);
+    toggle.type = 'button';
+    rows.id = `${id}-list`;
+    toggle.setAttribute('aria-controls', rows.id);
+    chevron.setAttribute('aria-hidden', 'true');
+    toggle.append(title, count, chevron);
+    heading.append(toggle);
+    monthSection.append(heading, rows);
+
+    function setExpanded(expanded: boolean) {
+      toggle.setAttribute('aria-expanded', String(expanded));
+      rows.hidden = !expanded;
+      count.hidden = expanded;
+    }
+    setExpanded(expandedMonths[index] ?? (index === now.getMonth()));
+    toggle.onclick = () => {
+      const expanded = rows.hidden;
+      setExpanded(expanded);
+      rememberMonth(index, expanded);
+    };
     sections.push(monthSection);
   }
   root.replaceChildren(...sections);

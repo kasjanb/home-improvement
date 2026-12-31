@@ -68,9 +68,18 @@ test('groups dates by month and shows the exact upcoming window across New Year'
   await expect(upcoming.getByRole('listitem')).toHaveText([
     /New Year’s Eve.*Today/, /Jamie.*Turns 40.*Tomorrow/, /Wedding anniversary.*10th anniversary.*In 30 days/,
   ]);
-  await expect(page.locator('.dates-section h2')).toHaveText(['Coming up', 'January', 'February', 'December']);
-  await expect(page.getByRole('region', { name: 'January' }).getByRole('heading', { level: 3 }))
-    .toHaveText(['Jamie', 'Wedding anniversary', 'Morgan']);
+  await expect(page.locator('.dates-month-toggle > :first-child')).toHaveText(['January', 'February', 'December']);
+  const january = page.getByRole('region', { name: 'January' });
+  const february = page.getByRole('region', { name: 'February' });
+  const december = page.getByRole('region', { name: 'December' });
+  const januaryToggle = january.getByRole('button', { name: /January/ });
+  const decemberToggle = december.getByRole('button', { name: /December/ });
+  await expect(januaryToggle).toHaveAttribute('aria-expanded', 'false');
+  await expect(januaryToggle).toHaveAccessibleName('January 3 dates');
+  await expect(january.getByRole('list', { includeHidden: true })).toBeHidden();
+  await expect(february.getByRole('button')).toHaveAccessibleName('February 1 date');
+  await expect(decemberToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(december.getByRole('list')).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
 
   if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'important-dates-light-phone.png'), fullPage: true, animations: 'disabled' });
@@ -81,11 +90,32 @@ test('groups dates by month and shows the exact upcoming window across New Year'
   await menu.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
   await menu.getByRole('button', { name: 'Close menu' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
-  if (screenshotDir) {
-    await page.reload();
-    await expect(upcoming.getByRole('heading', { name: 'Jamie' })).toBeVisible();
-    await page.screenshot({ path: join(screenshotDir, 'important-dates-dark-phone.png'), fullPage: true, animations: 'disabled' });
-  }
+  await expect(december.getByRole('list')).toBeVisible();
+  await expect(januaryToggle).toHaveAccessibleName('January 3 dates');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'important-dates-dark-phone.png'), fullPage: true, animations: 'disabled' });
+
+  await decemberToggle.click();
+  await expect(page.locator('.dates-month-toggle[aria-expanded="true"]')).toHaveCount(0);
+  await expect(upcoming.getByRole('listitem')).toHaveCount(3);
+  await januaryToggle.press('Enter');
+  await expect(january.getByRole('heading', { level: 3 })).toHaveText(['Jamie', 'Wedding anniversary', 'Morgan']);
+  await page.reload();
+  await expect(januaryToggle).toHaveAttribute('aria-expanded', 'true');
+  await expect(decemberToggle).toHaveAttribute('aria-expanded', 'false');
+});
+
+test('updates the default month after rollover without resetting explicit choices', async ({ context, page }) => {
+  await backend(context, samples);
+  await page.clock.setFixedTime(new Date(2026, 11, 31, 12));
+  await page.goto('./#/important-dates');
+  const february = page.getByRole('button', { name: /February/ });
+  await february.click();
+  await page.clock.setFixedTime(new Date(2027, 0, 1, 12));
+  await page.reload();
+  await expect(page.getByRole('button', { name: /January/ })).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: /December/ })).toHaveAttribute('aria-expanded', 'false');
+  await expect(february).toHaveAttribute('aria-expanded', 'true');
 });
 
 test('observes February 29 on February 28 only in non-leap years', async ({ context, page }) => {
@@ -103,6 +133,7 @@ test('observes February 29 on February 28 only in non-leap years', async ({ cont
 
 test('adds, validates, edits and removes shared dates on a phone', async ({ context, page }) => {
   const entries = await backend(context);
+  await page.clock.setFixedTime(new Date(2027, 0, 1, 12));
   await page.goto('./#/important-dates');
   await expect(page.getByText('No dates yet.', { exact: false })).toBeVisible();
   await page.getByRole('button', { name: 'Add date' }).click();
@@ -117,6 +148,7 @@ test('adds, validates, edits and removes shared dates on a phone', async ({ cont
   expect(entries).toHaveLength(0);
   await editor.getByRole('spinbutton', { name: 'Day', exact: true }).fill('30');
   await editor.getByRole('button', { name: 'Save date' }).click();
+  await page.getByRole('button', { name: 'April 1 date' }).click();
   const edit = page.getByRole('button', { name: 'Edit House move, 30 April' });
   await edit.click();
   const editing = page.getByRole('dialog', { name: 'Edit date' });
@@ -136,6 +168,7 @@ test('adds, validates, edits and removes shared dates on a phone', async ({ cont
 test('shows setup and offline states without keeping household dates visible', async ({ context, page }) => {
   const options = { schemaReady: false };
   await backend(context, samples, options);
+  await page.clock.setFixedTime(new Date(2027, 0, 1, 12));
   await page.goto('./#/important-dates');
   await expect(page.getByText(/apply the Important Dates migration/)).toBeVisible();
   options.schemaReady = true;
