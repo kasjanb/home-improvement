@@ -16,8 +16,10 @@ export function signInWithGoogle(client: SupabaseClient) {
 
 export function readGoogleRedirectError() {
   const query = new URL(location.href);
-  if (!query.searchParams.has('error') && !new URLSearchParams(query.hash.slice(1)).has('error')) return '';
-  history.replaceState(null, '', query.pathname);
+  const inQuery = query.searchParams.has('error');
+  if (!inQuery && !new URLSearchParams(query.hash.slice(1)).has('error')) return '';
+  // An error in the query leaves the hash route intact; an error in the hash replaces it.
+  history.replaceState(null, '', query.pathname + (inQuery ? query.hash : ''));
   return 'Google sign-in wasn’t completed. Check your account and try again.';
 }
 

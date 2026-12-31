@@ -1,0 +1,47 @@
+.masthead { color: var(--mast-ink); background: var(--mast); padding-top: env(safe-area-inset-top); }
+.mast-inner { max-width: 652px; margin: auto; padding: 14px max(14px, env(safe-area-inset-right)) 14px max(12px, env(safe-area-inset-left)); display: flex; align-items: center; gap: 11px; }
+.brand { display: grid; place-items: center; flex: none; width: 43px; height: 43px; border-radius: 14px; background: var(--accent); color: var(--brand-ink); }
+.mast-title { min-width: 0; }
+.mast-title span, .eyebrow { font-size: .67rem; font-weight: 800; letter-spacing: .14em; }
+.mast-title span { color: var(--accent); display: block; }
+.mast-title h1 { font-family: Georgia, serif; font-size: 1.37rem; line-height: 1.17; overflow-wrap: anywhere; }
+.menu-button { display: grid; place-items: center; flex: none; width: 44px; height: 44px; border: 1px solid var(--mast-line); border-radius: 12px; background: transparent; color: var(--mast-ink); }
+main { max-width: 652px; margin: auto; padding: 15px max(16px, env(safe-area-inset-right)) max(28px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left)); }
+
+.hub-panel { margin: 0 0 13px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 24px; }
+.hub-panel h2 { margin: 3px 0 6px; }
+.hub-panel p:not(.eyebrow, .error) { margin: 8px 0 14px; }
+p.hub-panel { padding: 14px 16px; color: var(--muted); }
+.gate-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+#hub-gate .error { margin: 12px 0 0; }
+
+.hub-summary { color: var(--mast-ink); background: var(--mast); border-radius: 17px; padding: 17px 18px 18px; }
+.hub-summary .eyebrow { color: var(--accent); }
+.hub-summary h2 { margin: 3px 0 6px; }
+.hub-summary p:not(.eyebrow) { color: var(--mast-secondary); font-size: .88rem; }
+.hub-summary p svg { vertical-align: -3px; }
+.tiles { list-style: none; padding: 0; margin: 13px 0 0; display: grid; gap: 10px; }
+.tile { display: flex; align-items: center; gap: 13px; min-height: 76px; padding: 13px 14px; color: inherit; text-decoration: none; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; }
+.tile:focus-visible, .drawer a:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.tile-icon { display: grid; place-items: center; flex: none; width: 50px; height: 50px; border-radius: 15px; background: var(--accent); color: var(--brand-ink); }
+.tile-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.tile-text strong { font: 700 1.12rem/1.2 Georgia, serif; color: var(--action); }
+.tile-text small { color: var(--muted); font-size: .84rem; }
+.tile > svg:last-child { color: var(--muted); }
+
+.drawer { margin: 0; inset: 0 auto 0 0; width: min(330px, 86vw); height: 100dvh; max-height: none; max-width: none; border: 0; border-right: 1px solid var(--line); border-radius: 0 20px 20px 0; overflow-y: auto;
+  padding: max(14px, env(safe-area-inset-top)) 14px max(18px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left)); }
+.drawer[open] { display: flex; flex-direction: column; gap: 12px; animation: drawer-in 180ms ease-out; }
+@keyframes drawer-in { from { transform: translateX(-100%); } to { transform: none; } }
+.drawer-head { display: flex; align-items: center; gap: 10px; }
+.drawer-head .brand { width: 38px; height: 38px; border-radius: 12px; }
+.drawer-head h2 { font-size: 1.3rem; flex: 1; }
+.drawer-head .menu-button { color: var(--ink); border-color: var(--control-line); }
+.drawer-links { list-style: none; padding: 0; margin: 0; display: grid; gap: 3px; }
+.drawer-links a { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 0 12px; border-radius: 12px; color: var(--action); font-weight: 720; text-decoration: none; }
+.drawer-links a[aria-current=page] { background: var(--soft); box-shadow: inset 3px 0 var(--action); }
+.drawer .display-settings { margin: 0; }
+.drawer-account { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--line); }
+.drawer-account p:not(.error) { color: var(--muted); font-size: .82rem; margin-bottom: 8px; overflow-wrap: anywhere; }
+.drawer-account .secondary { width: 100%; }
+.drawer-account .error { margin: 8px 0 0; }

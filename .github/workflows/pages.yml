@@ -2,10 +2,10 @@ name: Home Improvement Pages
 
 on:
   pull_request:
-    paths: ['apps/**', 'shared/**', 'supabase/**', 'pages/**', 'scripts/**', 'package*.json', '.github/workflows/pages.yml']
+    paths: ['hub/**', 'modules/**', 'shared/**', 'supabase/**', 'scripts/**', 'package*.json', '.github/workflows/pages.yml']
   push:
     branches: [main]
-    paths: ['apps/**', 'shared/**', 'supabase/**', 'pages/**', 'scripts/**', 'package*.json', '.github/workflows/pages.yml']
+    paths: ['hub/**', 'modules/**', 'shared/**', 'supabase/**', 'scripts/**', 'package*.json', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:

@@ -7,7 +7,8 @@
     "./auth": "./src/auth.ts",
     "./display": "./src/display.ts",
     "./icons": "./src/icons.ts",
-    "./styles.css": "./src/styles.css"
+    "./styles.css": "./src/styles.css",
+    "./module": "./src/module.ts"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.107.0"

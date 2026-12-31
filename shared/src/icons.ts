@@ -10,6 +10,9 @@ const paths = {
   fullscreen: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>',
   arrow: '<path d="m9 6 6 6-6 6"/>',
   logout: '<path d="M10 4H5v16h5m4-4 4-4-4-4m-5 4h9"/>',
+  menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+  close: '<path d="M6 6l12 12M18 6 6 18"/>',
+  home: '<path d="m4 11 8-7 8 7v9H4zM10 20v-6h4v6"/>',
 } as const;
 
 export function svgIcon(path: string, size = 20) {

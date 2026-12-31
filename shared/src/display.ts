@@ -8,7 +8,7 @@ function isTheme(value: string | null): value is Theme {
 
 export function displaySettings() {
   return `<details class="display-settings">
-    <summary>${icon('settings', 18)} Display settings ${icon('arrow', 15)}</summary>
+    <summary>${icon('settings', 18)} Settings ${icon('arrow', 15)}</summary>
     <div class="display-controls">
       <label for="theme-choice">Theme</label>
       <select id="theme-choice">
@@ -18,7 +18,7 @@ export function displaySettings() {
       </select>
       <button type="button" class="secondary" id="fullscreen-toggle" hidden>${icon('fullscreen', 18)} <span>Full screen</span></button>
     </div>
-    <p id="iphone-install-hint" hidden>On iPhone, use <strong>Share → Add to Home Screen</strong>, then open the app without browser bars.</p>
+    <p id="iphone-install-hint" hidden>On iPhone, use <strong>Share → Add to Home Screen</strong>, then open Home Hub without browser bars.</p>
     <p id="display-feedback" class="notice" role="status" hidden></p>
   </details>`;
 }
@@ -52,7 +52,7 @@ export function setupDisplay(themeKey: string) {
     if (isTheme(saved)) theme = saved;
   } catch (error) {
     report('Couldn’t load your saved theme. Using the device theme.');
-    console.error('Loading the shopping display theme failed', error);
+    console.error('Loading the display theme failed', error);
   }
   select.value = theme;
   updateTheme();
@@ -66,7 +66,7 @@ export function setupDisplay(themeKey: string) {
       report('');
     } catch (error) {
       report('Theme changed, but this browser couldn’t remember it.');
-      console.error('Saving the shopping display theme failed', error);
+      console.error('Saving the display theme failed', error);
     }
   };
 
@@ -88,7 +88,7 @@ export function setupDisplay(themeKey: string) {
       else await root.requestFullscreen();
     } catch (error) {
       report('The browser couldn’t change full screen. Try again from this tab.');
-      console.error('Changing shopping fullscreen mode failed', error);
+      console.error('Changing full screen mode failed', error);
     } finally {
       fullscreen.disabled = false;
       updateFullscreen();
