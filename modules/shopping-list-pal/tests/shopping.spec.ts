@@ -35,6 +35,12 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
   const spends = new Map<string, Spend>();
   const stores = ["Sainsbury's", 'M&S'];
   let failNextSave = false;
+  let loseNextReply = false;
+  const imports = new Map<string, number>();
+  const aliases = new Map<string, { receipt_key: string; product_id: string; name: string; variant: string; category: string; confirmed: number }>();
+  const scanReplies: { status: number; body: unknown }[] = [];
+  const scanRequests: { images: { mime_type: string; data: string }[] }[] = [];
+  const productKey = (name: string, variant: string) => `${name.trim().toLowerCase()}|${variant.trim().toLowerCase()}`;
   // Mirrors 009: one observation per trip, product and unit; compared with the same store's previous one.
   function observations() {
     const result: { trip: string; product: string; store: string; unit: string; purchased_on: string; unit_pence: number; previous_unit_pence: number | null; previous_on: string | null }[] = [];
@@ -132,7 +138,9 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
     notify('shopping_trips');
   };
   return {
-    add, finish, current, spends, failSave: () => { failNextSave = true; },
+    add, finish, current, spends, imports, aliases, scanRequests, failSave: () => { failNextSave = true; },
+    loseReply: () => { loseNextReply = true; },
+    scanReply: (status: number, body: unknown) => { scanReplies.push({ status, body }); },
     logged(store: string, purchased_on: string, paid_pence: number, lines: [string, number, Category?][]) {
       const id = randomUUID();
       history.unshift({ id, completed_at: new Date().toISOString(), total: 0, bought: 0 });
@@ -187,7 +195,21 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
             : { member: true, tripId: trip, items: current(), history });
         }
         if (who === 'outsider') return reply({ code: '42501', message: 'Not approved' }, 403);
-        if (/\/shopping_(spending|trip_spend|save_spend|delete_spend|report|product_prices)$/.test(url.pathname)) {
+        if (url.pathname === '/functions/v1/scan-receipt') {
+          scanRequests.push(request.postDataJSON());
+          const next = scanReplies.shift() ?? { status: 404, body: { code: 'NOT_FOUND', message: 'Requested function was not found' } };
+          return reply(next.body, next.status);
+        }
+        if (url.pathname.endsWith('/shopping_receipt_context')) {
+          const store = (request.postDataJSON()?.p_store ?? '').toLowerCase();
+          const products = new Map<string, { id: string; name: string; variant: string; category: string }>();
+          for (const spend of spends.values()) for (const line of spend.lines) {
+            const id = productKey(line.label, line.variant);
+            products.set(id, { id, name: line.label, variant: line.variant, category: line.category });
+          }
+          return reply({ aliases: [...aliases.entries()].filter(([key]) => key.startsWith(`${store}|`)).map(([, alias]) => alias), products: [...products.values()] });
+        }
+        if (/\/shopping_(spending|trip_spend|save_spend|save_receipt|delete_spend|report|product_prices)$/.test(url.pathname)) {
           const later = /(report|product_prices)$/.test(url.pathname);
           if (!spending || (later && !reports)) return reply({ code: 'PGRST202', message: 'Could not find the function' }, 404);
           const payload = request.postDataJSON() ?? {};
@@ -204,6 +226,7 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
               return match ? { ...line, unit_pence: match.unit_pence, previous_unit_pence: match.previous_unit_pence, previous_on: match.previous_on } : line;
             }) });
           }
+          if (payload.p_import && imports.has(payload.p_import)) return reply(imports.get(payload.p_import));
           const existing = spends.get(payload.p_trip);
           if ((existing?.revision ?? 0) !== payload.p_revision) return reply({ code: 'SL005', message: 'Changed elsewhere' }, 409);
           if (url.pathname.endsWith('/shopping_delete_spend')) {
@@ -229,8 +252,25 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
             complete: payload.p_complete, revision: (existing?.revision ?? 0) + 1,
             lines: payload.p_lines.map((line: SpendLine) => ({ ...line, label: line.item_id ? items.find(item => item.id === line.item_id)!.name : line.label })),
           });
+          const revision = (existing?.revision ?? 0) + 1;
+          if (payload.p_import) {
+            imports.set(payload.p_import, revision);
+            for (const line of payload.p_lines as (SpendLine & { receipt_label?: string })[]) {
+              if (!line.receipt_label) continue;
+              const name = line.item_id ? items.find(item => item.id === line.item_id)!.name : line.label;
+              const receipt_key = line.receipt_label.trim().replace(/\s+/g, ' ').toUpperCase();
+              const product_id = productKey(name, line.variant);
+              const previous = aliases.get(`${payload.p_store.toLowerCase()}|${receipt_key}`);
+              aliases.set(`${payload.p_store.toLowerCase()}|${receipt_key}`, { receipt_key, product_id, name, variant: line.variant, category: line.category,
+                confirmed: previous?.product_id === product_id ? previous.confirmed + 1 : 1 });
+            }
+          }
           notify('shopping_trips');
-          return reply((existing?.revision ?? 0) + 1);
+          if (loseNextReply) {
+            loseNextReply = false;
+            return reply({ code: '', message: 'Connection lost' }, 503);
+          }
+          return reply(revision);
         }
         if (url.pathname.endsWith('/shopping_items')) {
           const requested = url.searchParams.get('trip_id')?.slice(3);
@@ -660,4 +700,157 @@ test('explains that reports need their database update', async ({ context, page 
   await expect(page.getByText(/migration 009/)).toBeVisible();
   await page.getByRole('button', { name: 'Trip history' }).click();
   await expect(page.locator('.period').first()).toContainText('£20.00');
+});
+
+/** A realistic synthetic Sainsbury's receipt photo, with a fake EXIF block carrying a location marker. */
+async function syntheticReceipt(browser: import('@playwright/test').Browser) {
+  const page = await browser.newPage({ viewport: { width: 420, height: 900 } });
+  try {
+    const lines = [
+      ['JS SEMI SKMD MILK 2PT', '1.65'], ['JS BANANAS LOOSE', ''], ['0.810 kg @ £0.90/kg', '0.73'],
+      ['JS CHKN BRST FILLETS 640G', '5.75'], ['NECTAR PRICE SAVING', '-1.25'], ['HEINZ BAKED BNZ 4X415G', '4.00'],
+      ['TULIPS 10 STEM', '4.00'], ['JS SEMI SKMD MILK 2PT', '1.65'], ['CARRIER BAG', '0.10'],
+    ];
+    await page.setContent(`<div id="receipt" style="width:360px;padding:24px;background:#fbfaf5;font:15px/1.5 'Courier New',monospace;color:#222">
+      <div style="text-align:center;font-weight:bold">Sainsbury's</div><div style="text-align:center">Sainsbury's Supermarkets Ltd<br>28/12/2026 17:42</div><br>
+      ${lines.map(([label, price]) => `<div style="display:flex;justify-content:space-between"><span>${label}</span><span>${price}</span></div>`).join('')}
+      <br><div>MEAL DEAL SAVING -0.50</div><div style="display:flex;justify-content:space-between;font-weight:bold"><span>BALANCE DUE</span><span>16.12</span></div>
+      <div>NECTAR CARD ************1234</div><div>VISA DEBIT ************5678</div></div>`);
+    const jpeg = await page.locator('#receipt').screenshot({ type: 'jpeg', quality: 90 });
+    const marker = Buffer.from('Exif\0\0MM\0*\0\0\0\x08\0\0GPS-SECRET-51.5074N-0.1278W', 'binary');
+    const app1 = Buffer.concat([Buffer.from([0xff, 0xe1, (marker.length + 2) >> 8, (marker.length + 2) & 0xff]), marker]);
+    return Buffer.concat([jpeg.subarray(0, 2), app1, jpeg.subarray(2)]);
+  } finally {
+    await page.close();
+  }
+}
+
+const scanned = {
+  store: "SAINSBURY'S SUPERMARKETS LTD", date: '2026-12-28', total_pence: 1612,
+  items: [
+    { label: 'JS SEMI SKMD MILK 2PT', quantity: 1, unit: 'each', amount_pence: 165, saving_pence: 0, uncertain: false },
+    { label: 'JS BANANAS LOOSE', quantity: 0.81, unit: 'kg', amount_pence: 73, saving_pence: 0, uncertain: false },
+    { label: 'JS CHKN BRST FILLETS 640G', quantity: 1, unit: 'each', amount_pence: 450, saving_pence: 125, uncertain: false },
+    { label: 'HEINZ BAKED BNZ 4X415G', quantity: 1, unit: 'each', amount_pence: 400, saving_pence: 0, uncertain: false },
+    { label: 'TULIPS 10 STEM', quantity: 1, unit: 'each', amount_pence: 400, saving_pence: 0, uncertain: true },
+    { label: 'JS SEMI SKMD MILK 2PT', quantity: 1, unit: 'each', amount_pence: 165, saving_pence: 0, uncertain: false },
+    { label: 'CARRIER BAG', quantity: 1, unit: 'each', amount_pence: 10, saving_pence: 0, uncertain: false },
+  ],
+  adjustments: [{ label: 'MEAL DEAL SAVING', kind: 'multibuy', amount_pence: 50, already_in_item_prices: false }],
+};
+
+test('scans a receipt, sends only a cleaned photo, and saves the reviewed prices once', async ({ context, page, browser }) => {
+  const household = fakeHousehold();
+  household.add('Milk', 'other', '2', 'Semi skimmed 2 pints', true);
+  household.add('Bananas', 'produce', '6', '', true);
+  household.add('Chicken breast', 'chilled', '', '', true);
+  household.add('Baked beans', 'other', '', '4 pack', true);
+  const photo = await syntheticReceipt(browser);
+  const output = process.env.SHOPPING_SCREENSHOTS;
+  await household.connect(context);
+  await page.goto(`./${route}`);
+  await page.getByRole('button', { name: 'Finish shopping' }).click();
+  await page.getByRole('button', { name: 'Add what you paid' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Add spending' });
+  await sheet.getByRole('textbox', { name: 'Total paid' }).fill('9.99');
+
+  // Before the function is deployed, scanning explains itself and typing still works.
+  let chooser = page.waitForEvent('filechooser');
+  await sheet.getByRole('button', { name: 'Scan receipt' }).click();
+  await (await chooser).setFiles({ name: 'receipt.jpg', mimeType: 'image/jpeg', buffer: photo });
+  const scan = page.getByRole('dialog', { name: 'Scan receipt' });
+  await scan.getByRole('button', { name: 'Read receipt' }).click();
+  await expect(scan.getByRole('alert')).toContainText('isn’t set up yet');
+  await scan.getByRole('button', { name: 'Type it instead' }).click();
+  await expect(scan).toBeHidden();
+  await expect(sheet.getByRole('textbox', { name: 'Total paid' })).toHaveValue('9.99');
+
+  household.scanReply(200, { receipt: scanned, scans_left: 18 });
+  chooser = page.waitForEvent('filechooser');
+  await sheet.getByRole('button', { name: 'Scan receipt' }).click();
+  await (await chooser).setFiles({ name: 'receipt.jpg', mimeType: 'image/jpeg', buffer: photo });
+  await scan.getByRole('button', { name: 'Cover an area' }).click();
+  const canvas = scan.getByRole('img', { name: 'Receipt photo 1' });
+  const box = (await canvas.boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.1, box.y + box.height * 0.86);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.9, box.y + box.height * 0.97, { steps: 4 });
+  await page.mouse.up();
+  await expect(scan.getByRole('button', { name: 'Undo cover' })).toBeVisible();
+  await scan.getByText('What’s sent to Google').click();
+  if (output) await page.screenshot({ path: join(output, 'shopping-scan-capture-phone.png'), animations: 'disabled' });
+  await scan.getByRole('button', { name: 'Read receipt' }).click();
+
+  const review = page.getByRole('dialog', { name: 'Check the receipt' });
+  await expect(review.getByText('18 scans left today', { exact: false })).toBeVisible();
+  const sent = household.scanRequests.at(-1)!;
+  expect(Object.keys(sent)).toEqual(['images']);
+  expect(sent.images.map(image => image.mime_type)).toEqual(['image/jpeg']);
+  const bytes = Buffer.from(sent.images[0].data, 'base64');
+  expect(bytes.subarray(0, 2).toString('hex')).toBe('ffd8');
+  expect(bytes.includes('GPS-SECRET')).toBe(false);
+  expect(bytes.includes('Exif')).toBe(false);
+
+  await expect(review.getByRole('combobox', { name: 'Store' })).toHaveValue("Sainsbury's");
+  await expect(review.getByLabel('Receipt date')).toHaveValue('2026-12-28');
+  await expect(review.getByRole('textbox', { name: 'Total paid' })).toHaveValue('16.12');
+  // Unmatched lines come first, then lines to check, then matched ones.
+  await expect(review.locator('.scan-row .receipt-text')).toHaveText([
+    'TULIPS 10 STEM', 'CARRIER BAG', 'JS CHKN BRST FILLETS 640G', 'HEINZ BAKED BNZ 4X415G',
+    'JS SEMI SKMD MILK 2PT', 'JS BANANAS LOOSE', 'JS SEMI SKMD MILK 2PT']);
+  await expect(review.locator('.scan-row').nth(0)).toContainText('Not matched');
+  await expect(review.locator('.scan-row').nth(0)).toContainText('Hard to read');
+  await expect(review.locator('.scan-row').nth(4)).toContainText('Matched');
+  await expect(review.getByRole('combobox', { name: 'What is JS BANANAS LOOSE?' })).toHaveValue(/^item:/);
+  await expect(review.locator('#scan-totals')).toHaveText('Lines £16.63 · discounts −£0.50 = £16.13. Paid £16.12: £0.01 more than paid.');
+  if (output) await page.screenshot({ path: join(output, 'shopping-scan-review-phone.png'), fullPage: true, animations: 'disabled' });
+
+  await review.getByRole('button', { name: 'Save receipt' }).click();
+  await expect(review.getByRole('alert')).toContainText('Choose what 4 highlighted lines are');
+  await review.locator('.scan-row').nth(2).getByRole('button', { name: 'Chicken breast' }).click();
+  await review.locator('.scan-row').nth(3).getByRole('button', { name: 'Baked beans · 4 pack' }).click();
+  await review.getByRole('button', { name: 'Add all unmatched lines as new items' }).click();
+  await expect(review.getByLabel('Name')).toHaveCount(2);
+  await review.getByLabel('Name').first().fill('Tulips');
+  await review.getByRole('combobox', { name: 'What is CARRIER BAG?' }).selectOption('fee');
+  await review.getByRole('textbox', { name: 'Amount for JS SEMI SKMD MILK 2PT' }).last().fill('1.64');
+  await expect(review.locator('#scan-totals')).toHaveText('Lines £16.52 · discounts −£0.40 = £16.12. Matches the receipt total of £16.12.');
+  await review.locator('#scan-totals').scrollIntoViewIfNeeded();
+  if (output) await page.screenshot({ path: join(output, 'shopping-scan-reviewed-phone.png'), animations: 'disabled' });
+
+  // The first save reaches the server but its reply is lost; the retry must not record it twice.
+  household.loseReply();
+  await review.getByRole('button', { name: 'Save receipt' }).click();
+  await expect(review.getByRole('alert')).toContainText('Your entries are kept');
+  await review.getByRole('button', { name: 'Save receipt' }).click();
+  await expect(page.getByText('Receipt saved.')).toBeVisible();
+  await expect(review).toBeHidden();
+  await expect(sheet).toBeHidden();
+  expect(household.imports.size).toBe(1);
+  const [saved] = household.spends.values();
+  expect([saved.store, saved.purchased_on, saved.paid_pence, saved.adjust_pence, saved.revision, saved.complete])
+    .toEqual(["Sainsbury's", '2026-12-28', 1612, -40, 1, true]);
+  expect(saved.lines.map(line => [line.label, line.amount_pence, Number(line.quantity), line.unit, line.saving_pence])).toEqual([
+    ['Tulips', 400, 1, 'each', 0], ['Chicken breast', 450, 1, 'each', 125], ['Baked beans', 400, 1, 'each', 0],
+    ['Milk', 329, 2, 'each', 0], ['Bananas', 73, 0.81, 'kg', 0]]);
+  expect([...household.aliases.values()].map(alias => [alias.receipt_key, alias.name]).sort()).toEqual([
+    ['HEINZ BAKED BNZ 4X415G', 'Baked beans'], ['JS BANANAS LOOSE', 'Bananas'], ['JS CHKN BRST FILLETS 640G', 'Chicken breast'],
+    ['JS SEMI SKMD MILK 2PT', 'Milk'], ['TULIPS 10 STEM', 'Tulips']]);
+  await page.getByRole('button', { name: 'Trip history' }).click();
+  await expect(page.getByText("Sainsbury's · £16.12")).toBeVisible();
+
+  // Scanning again learns from the confirmed review: the corrected lines are now preselected.
+  await page.getByRole('button', { name: /Sainsbury's · £16.12/ }).click();
+  await page.getByRole('button', { name: 'Edit spending' }).click();
+  household.scanReply(200, { receipt: scanned, scans_left: 17 });
+  chooser = page.waitForEvent('filechooser');
+  await page.getByRole('dialog', { name: 'Edit spending' }).getByRole('button', { name: 'Scan receipt' }).click();
+  await (await chooser).setFiles({ name: 'receipt.jpg', mimeType: 'image/jpeg', buffer: photo });
+  await scan.getByRole('button', { name: 'Read receipt' }).click();
+  await expect(review.getByText('This trip already has 5 item prices. Saving the receipt replaces them.')).toBeVisible();
+  await expect(review.getByRole('combobox', { name: 'What is JS CHKN BRST FILLETS 640G?' })).toHaveValue(/^item:/);
+  await expect(review.getByRole('combobox', { name: 'What is TULIPS 10 STEM?' })).toHaveValue(/^product:/);
+  await expect(review.locator('.scan-row[data-state=low], .scan-row[data-state=medium]')).toHaveCount(1);
+  await review.getByRole('button', { name: 'Back' }).click();
+  await expect(page.getByRole('dialog', { name: 'Edit spending' })).toBeVisible();
 });

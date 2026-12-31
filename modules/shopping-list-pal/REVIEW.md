@@ -19,12 +19,24 @@ Spending tracking uses these defaults until the household confirms or changes th
 - **Price comparisons:** these will compare exact products only, matched by name and variant at the same store. They won't compare equivalents across stores, such as Sainsbury's versus M&S own-brand milk.
 - **Trips without a receipt total:** a confirmed receipt total always counts, even if item prices are missing. Item prices alone count only when **Every item on the receipt has a price** is ticked. Otherwise they're shown separately as priced on trips with no total.
 
-### Receipt scanning (Phase 3): not started
+### Receipt scanning (Phase 3): check with real receipts
 
-Scanning is deliberately left for later. It needs:
+Scanning is built and tested only with synthetic receipts. It reads photos with the Google Gemini API free tier through the `scan-receipt` Supabase Edge Function. Only the photos are sent: hidden photo details such as location are removed, and any areas you cover are blacked out first. No name, email or account details are sent. The household accepted that Google's free tier may use the photos to improve its products. Photos aren't stored and receipt text isn't logged. Each member can scan 20 receipts a day.
 
-- a private set of real, anonymised Sainsbury's and M&S receipts to test accuracy against, kept out of Git;
-- the household's decision on privacy and cost: on-device only, or an opt-in cloud service with acceptable terms.
+Before relying on it, try it on 5–10 real Sainsbury's and M&S receipts and check:
+
+- [ ] **Total paid** matches the card or cash amount on the receipt, not the subtotal or cash handed over.
+- [ ] Store and date are right.
+- [ ] Every product line appears once, including on long receipts photographed in 2–3 parts.
+- [ ] Prices are right to the penny, including weighed items (kg) and multiples such as "2 @ £1.10".
+- [ ] Nectar Prices and Sparks offers under one product are taken off that product and shown as **saved**.
+- [ ] Multi-buy and meal-deal savings, and any points redeemed, appear under **Discounts and charges** and are counted once.
+- [ ] Lines marked **Matched** are really the right list item. A wrong preselection is the most important thing to report.
+- [ ] After correcting a line once, scanning the same product at the same store preselects it next time.
+- [ ] Faded, creased or angled photos either read correctly or clearly ask you to check.
+- [ ] Typing the total by hand still works when scanning fails.
+
+Note anything wrong without sharing the photos, for example "M&S, line 'COOK SHOP BEEF' read £4.50 instead of £5.40". If results aren't good enough, the model can be changed with the `GEMINI_MODEL` secret without changing the app.
 
 See [the plan](docs/prices-and-spending-plan.md#phase-3-receipt-scanning).
 

@@ -241,3 +241,66 @@ test('compares prices with the last comparable purchase and reports spending', a
     await db.close();
   }
 });
+
+test('limits daily scans, saves a reviewed receipt once and learns confirmed receipt names', async () => {
+  const { db, alice, bob, outsider, as, one } = await household([...base, '008_shopping_spending.sql',
+    '009_shopping_price_history.sql', '013_shopping_receipts.sql']);
+  const receipt = 'select public.shopping_save_receipt($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) as revision';
+  try {
+    await as(alice);
+    for (let used = 1; used <= 20; used++) assert.equal((await one('select public.shopping_scan_allowance() as left')).left, 20 - used);
+    await assert.rejects(db.query('select public.shopping_scan_allowance()'), { code: 'SL008' });
+    await as(bob);
+    assert.equal((await one('select public.shopping_scan_allowance() as left')).left, 19);
+    await as(outsider);
+    await assert.rejects(db.query('select public.shopping_scan_allowance()'), { code: '42501' });
+    await db.exec('reset role');
+    await db.query('select set_config($1, $2, false)', ['request.jwt.claim.sub', '']);
+    await db.exec('set role authenticated');
+    await assert.rejects(db.query('select public.shopping_scan_allowance()'), { code: '42501' });
+    await db.exec('reset role; set role anon;');
+    await assert.rejects(db.query('select public.shopping_scan_allowance()'), { code: '42501' });
+
+    await as(alice);
+    const snapshot = async () => (await one('select public.shopping_snapshot() as data')).data;
+    const trip = (await snapshot()).tripId;
+    await db.query("select public.shopping_save_item($1, null, 'Milk', '', 'Semi skimmed 2 pints', 'chilled')", [trip]);
+    const milk = (await snapshot()).items[0].id;
+    await db.query('select public.shopping_finish($1, true)', [trip]);
+    const imported = '00000000-0000-4000-8000-0000000000c1';
+    const lines = JSON.stringify([
+      { item_id: milk, receipt_label: 'js  semi skmd   milk 2pt', amount_pence: 165 },
+      { label: 'Tulips', category: 'other', receipt_label: 'TULIPS 10 STEM', amount_pence: 400 },
+      { label: 'Carrier bag', category: 'other', amount_pence: 10 },
+    ]);
+    const args = [imported, trip, 0, false, "Sainsbury's", '2026-03-30', 575, 0, true, lines];
+    assert.equal((await one(receipt, args)).revision, 1);
+    // A retry with the same import ID returns the same result without recording it again.
+    assert.equal((await one(receipt, args)).revision, 1);
+    assert.equal((await one('select count(*)::int as n from public.shopping_purchases where trip_id = $1', [trip])).n, 3);
+    assert.equal((await one('select revision from public.shopping_spend where trip_id = $1', [trip])).revision, 1);
+    await assert.rejects(db.query(receipt, [imported, '00000000-0000-4000-8000-0000000000c9', ...args.slice(2)]), { code: 'SL007' });
+
+    const context = (await one("select public.shopping_receipt_context('sainsbury''s') as data")).data;
+    assert.deepEqual(context.aliases.map(alias => [alias.receipt_key, alias.name, alias.variant, alias.confirmed]).sort(),
+      [['JS SEMI SKMD MILK 2PT', 'Milk', 'Semi skimmed 2 pints', 1], ['TULIPS 10 STEM', 'Tulips', '', 1]]);
+    assert.deepEqual(context.products.map(product => product.name).sort(), ['Carrier bag', 'Milk', 'Tulips']);
+    assert.deepEqual((await one("select public.shopping_receipt_context('M&S') as data")).data.aliases, []);
+
+    // A later confirmed review that reassigns the same printed name replaces the learned product.
+    const logged = '00000000-0000-4000-8000-0000000000c2';
+    await db.query(receipt, ['00000000-0000-4000-8000-0000000000c3', logged, 0, true, "Sainsbury's", '2026-04-02', 200, 0, true,
+      JSON.stringify([{ label: 'Milk', variant: 'Whole 2 pints', category: 'chilled', receipt_label: 'JS SEMI SKMD MILK 2PT', amount_pence: 200 }])]);
+    const relearned = (await one("select public.shopping_receipt_context('Sainsbury''s') as data")).data.aliases
+      .find(alias => alias.receipt_key === 'JS SEMI SKMD MILK 2PT');
+    assert.deepEqual([relearned.variant, relearned.confirmed], ['Whole 2 pints', 1]);
+    await assert.rejects(db.query('delete from public.shopping_receipt_aliases where store_id is not null'), { code: '42501' });
+
+    await as(outsider);
+    assert.equal((await one("select public.shopping_receipt_context('Sainsbury''s') as data")).data, null);
+    assert.deepEqual((await db.query('select * from public.shopping_receipt_aliases')).rows, []);
+    await assert.rejects(db.query(receipt, ['00000000-0000-4000-8000-0000000000c4', logged, 1, false, 'M&S', '2026-04-02', 1, 0, false, '[]']), { code: '42501' });
+  } finally {
+    await db.close();
+  }
+});

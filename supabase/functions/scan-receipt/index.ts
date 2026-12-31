@@ -1,0 +1,305 @@
+// Shopping List Pal: reads a receipt photo with Google Gemini and returns structured line items.
+//
+// Deploy as the Supabase Edge Function `scan-receipt`. The Gemini key lives only in the
+// function secret GEMINI_API_KEY. Only the receipt images and fixed instructions are sent to
+// Google: no name, email, user ID or household details. Images and receipt text are never
+// stored or logged. Self-contained so it can be pasted into the Supabase dashboard editor.
+
+export interface Env {
+  GEMINI_API_KEY?: string;
+  /** Optional; a free-tier model that reads images. */
+  GEMINI_MODEL?: string;
+  SUPABASE_URL?: string;
+  SUPABASE_ANON_KEY?: string;
+  /** Named publishable keys as JSON, provided by newer Supabase projects. */
+  SUPABASE_PUBLISHABLE_KEYS?: string;
+  /** Optional comma-separated list of web origins allowed to call the function. */
+  ALLOWED_ORIGINS?: string;
+}
+
+export type Unit = 'each' | 'kg' | 'l';
+export type AdjustmentKind = 'discount' | 'multibuy' | 'loyalty' | 'voucher' | 'fee';
+
+export interface ReceiptItem {
+  label: string;
+  quantity: number;
+  unit: Unit;
+  amount_pence: number;
+  saving_pence: number;
+  uncertain: boolean;
+}
+
+export interface ReceiptAdjustment {
+  label: string;
+  kind: AdjustmentKind;
+  amount_pence: number;
+  already_in_item_prices: boolean;
+}
+
+export interface Receipt {
+  store: string | null;
+  date: string | null;
+  total_pence: number | null;
+  items: ReceiptItem[];
+  adjustments: ReceiptAdjustment[];
+}
+
+export const DEFAULT_MODEL = 'gemini-3.8-flash';
+export const MAX_IMAGES = 3;
+/** Base64 characters per image (about 4 MB decoded); the app sends about 1 MB per photo. */
+export const MAX_IMAGE_CHARS = 5_600_000;
+const MAX_BODY_CHARS = MAX_IMAGES * MAX_IMAGE_CHARS + 10_000;
+const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
+const DEFAULT_ORIGINS = ['https://kasjanb.github.io', 'http://localhost:5173', 'http://localhost:4173'];
+const TIMEOUT_MS = 60_000;
+
+const PROMPT = `You read photos of one UK supermarket till receipt (usually Sainsbury's or M&S) and return its contents as JSON.
+Several photos are parts of the same long receipt, top to bottom, and may overlap: list each printed line once.
+Rules:
+- All money is GBP in whole pence as integers (£1.65 = 165).
+- items: one entry per product line, in printed order. label is the product text exactly as printed, without the price.
+  quantity is the number of packs (e.g. "2 @ £1.10" is quantity 2), or the weight/volume for weighed goods
+  (e.g. "0.650 kg @ £2.00/kg" is quantity 0.65, unit kg). Otherwise quantity 1, unit each.
+  amount_pence is the money charged for that line.
+- If a saving is printed directly under one product and applies only to it (e.g. "Nectar Price Saving", "Sparks offer",
+  "Price reduced"), subtract it from that product's amount_pence and put it in saving_pence. Otherwise saving_pence is 0.
+- adjustments: multi-buy or meal-deal savings spanning several products, basket coupons, vouchers, loyalty or Nectar points
+  redeemed, colleague discount (kind discount/multibuy/loyalty/voucher, positive amount_pence), and fees such as carrier bags
+  only if printed separately from products (kind fee). Set already_in_item_prices to true only if the receipt shows the
+  saving was already deducted from the item lines.
+- total_pence is the final amount payable after all discounts and points, as charged to card or cash.
+  It is not a subtotal, cash tendered, change given, or a balance.
+- Ignore payment card details, loyalty card numbers, points earned or balances, "You saved" summaries, VAT analysis,
+  store address, staff and till numbers, barcodes and adverts.
+- store is the retailer name; date is the purchase date as YYYY-MM-DD; use null if not readable.
+- Set uncertain to true for any item whose label, quantity or amount you can't read confidently. Never guess a missing line.`;
+
+const money = { type: 'integer', minimum: 0, maximum: 10_000_000 };
+export const RECEIPT_SCHEMA = {
+  type: 'object',
+  properties: {
+    store: { type: ['string', 'null'], description: "Retailer, e.g. Sainsbury's or M&S" },
+    date: { type: ['string', 'null'], description: 'Purchase date, YYYY-MM-DD' },
+    total_pence: { type: ['integer', 'null'], minimum: 0, maximum: 10_000_000, description: 'Amount payable after all discounts, in pence' },
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string', description: 'Product text as printed' },
+          quantity: { type: 'number', minimum: 0 },
+          unit: { type: 'string', enum: ['each', 'kg', 'l'] },
+          amount_pence: { ...money, description: 'Money charged for the line, after any saving printed for this product only' },
+          saving_pence: { ...money, description: 'Saving printed for this product only and already subtracted' },
+          uncertain: { type: 'boolean' },
+        },
+        required: ['label', 'quantity', 'unit', 'amount_pence', 'saving_pence', 'uncertain'],
+      },
+    },
+    adjustments: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          label: { type: 'string' },
+          kind: { type: 'string', enum: ['discount', 'multibuy', 'loyalty', 'voucher', 'fee'] },
+          amount_pence: money,
+          already_in_item_prices: { type: 'boolean' },
+        },
+        required: ['label', 'kind', 'amount_pence', 'already_in_item_prices'],
+      },
+    },
+  },
+  required: ['store', 'date', 'total_pence', 'items', 'adjustments'],
+};
+
+type Fetch = typeof fetch;
+
+class Failure extends Error {
+  status: number;
+  code: string;
+  constructor(status: number, code: string, message: string) {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+function text(value: unknown, max = 100) {
+  return typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, max) : '';
+}
+
+function pence(value: unknown) {
+  const number = typeof value === 'number' ? Math.round(value) : NaN;
+  return Number.isFinite(number) ? Math.min(Math.max(number, 0), 10_000_000) : null;
+}
+
+/** Keeps only well-formed fields from the model's answer, so the app never trusts raw output. */
+export function cleanReceipt(raw: unknown): Receipt {
+  const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const list = (value: unknown, max: number) => (Array.isArray(value) ? value : []).slice(0, max)
+    .filter((entry): entry is Record<string, unknown> => !!entry && typeof entry === 'object');
+  const date = typeof data.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(data.date)
+    && !Number.isNaN(Date.parse(`${data.date}T12:00:00Z`)) ? data.date : null;
+  const items = list(data.items, 300).flatMap(item => {
+    const label = text(item.label);
+    const amount = pence(item.amount_pence);
+    if (!label || amount === null) return [];
+    const unit: Unit = item.unit === 'kg' || item.unit === 'l' ? item.unit : 'each';
+    const quantity = typeof item.quantity === 'number' ? Math.round(item.quantity * 1000) / 1000 : 1;
+    return [{
+      label, unit, amount_pence: amount,
+      quantity: quantity > 0 && quantity <= 9999 ? quantity : 1,
+      saving_pence: pence(item.saving_pence) ?? 0,
+      uncertain: item.uncertain === true,
+    }];
+  });
+  const kinds: AdjustmentKind[] = ['discount', 'multibuy', 'loyalty', 'voucher', 'fee'];
+  const adjustments = list(data.adjustments, 50).flatMap(entry => {
+    const amount = pence(entry.amount_pence);
+    if (!amount) return [];
+    return [{
+      label: text(entry.label) || 'Adjustment',
+      kind: kinds.includes(entry.kind as AdjustmentKind) ? entry.kind as AdjustmentKind : 'discount',
+      amount_pence: amount,
+      already_in_item_prices: entry.already_in_item_prices === true,
+    }];
+  });
+  return { store: text(data.store, 60) || null, date, total_pence: pence(data.total_pence), items, adjustments };
+}
+
+function corsHeaders(request: Request, env: Env): Record<string, string> {
+  const configured = env.ALLOWED_ORIGINS?.split(',').map(origin => origin.trim()).filter(Boolean);
+  const allowed = configured?.length ? configured : DEFAULT_ORIGINS;
+  const origin = request.headers.get('origin') ?? '';
+  return {
+    'access-control-allow-origin': allowed.includes('*') ? '*' : allowed.includes(origin) ? origin : allowed[0],
+    'access-control-allow-headers': 'authorization, apikey, content-type, x-client-info',
+    'access-control-allow-methods': 'POST, OPTIONS',
+    vary: 'origin',
+  };
+}
+
+function readImages(body: unknown) {
+  const images = (body as { images?: unknown } | null)?.images;
+  if (!Array.isArray(images) || images.length < 1 || images.length > MAX_IMAGES) {
+    throw new Failure(400, 'bad_request', `Send between 1 and ${MAX_IMAGES} photos.`);
+  }
+  return images.map(image => {
+    const { mime_type, data } = (image ?? {}) as { mime_type?: unknown; data?: unknown };
+    if (typeof mime_type !== 'string' || !IMAGE_TYPES.includes(mime_type) || typeof data !== 'string' || !data) {
+      throw new Failure(400, 'bad_request', 'Each photo must be a JPEG, PNG or WebP image.');
+    }
+    if (data.length > MAX_IMAGE_CHARS) throw new Failure(413, 'too_large', 'A photo is too large. Try again with a smaller photo.');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Failure(400, 'bad_request', 'A photo could not be read.');
+    return { mime_type, data };
+  });
+}
+
+function publishableKey(env: Env) {
+  try {
+    const keys = JSON.parse(env.SUPABASE_PUBLISHABLE_KEYS ?? '{}') as Record<string, string>;
+    return keys.default ?? Object.values(keys)[0];
+  } catch {
+    return undefined;
+  }
+}
+
+/** Uses one of today's scans with the caller's own session; this also proves household membership. */
+async function useAllowance(request: Request, env: Env, fetcher: Fetch) {
+  const key = request.headers.get('apikey') || env.SUPABASE_ANON_KEY || publishableKey(env);
+  if (!env.SUPABASE_URL || !key) throw new Failure(503, 'not_configured', 'Receipt scanning isn’t set up yet.');
+  const response = await fetcher(`${env.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/shopping_scan_allowance`, {
+    method: 'POST',
+    headers: { authorization: request.headers.get('authorization')!, apikey: key, 'content-type': 'application/json' },
+    body: '{}',
+  });
+  const result = await response.json().catch(() => null) as { code?: string; message?: string } | number | null;
+  if (response.ok && typeof result === 'number') return result;
+  const problem = result && typeof result === 'object' ? result : {};
+  if (problem.code === 'SL008') throw new Failure(429, 'daily_limit', problem.message || 'Today’s receipt scans are used up.');
+  if (problem.code === 'PGRST202' || problem.code === '42883') {
+    throw new Failure(503, 'migration_missing', 'Receipt scanning needs the receipt database update (migration 013).');
+  }
+  if (response.status === 401 || problem.code === 'PGRST301' || problem.code === 'PGRST303') {
+    throw new Failure(401, 'signed_out', 'Sign in again to scan receipts.');
+  }
+  if (problem.code === '42501' || response.status === 403) throw new Failure(403, 'not_member', 'Only approved household members can scan receipts.');
+  throw new Failure(502, 'backend_error', 'Couldn’t check your scan allowance. Try again.');
+}
+
+async function askGemini(images: { mime_type: string; data: string }[], env: Env, fetcher: Fetch) {
+  const model = (env.GEMINI_MODEL || DEFAULT_MODEL).trim();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  let response: Response;
+  try {
+    response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: { 'x-goog-api-key': env.GEMINI_API_KEY!, 'content-type': 'application/json' },
+      body: JSON.stringify({
+        contents: [{ role: 'user', parts: [{ text: PROMPT }, ...images.map(image => ({ inline_data: image }))] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseJsonSchema: RECEIPT_SCHEMA },
+      }),
+    });
+  } catch {
+    throw new Failure(504, 'scan_timeout', 'Reading the receipt took too long. Try again, or type the total.');
+  } finally {
+    clearTimeout(timer);
+  }
+  if (response.status === 429) throw new Failure(429, 'provider_busy', 'The receipt reader is busy. Wait a minute and try again.');
+  if (!response.ok) {
+    // Status only: the provider's error body could echo request content.
+    console.error(`scan-receipt: Gemini returned ${response.status}`);
+    throw new Failure(502, 'scan_failed', 'Couldn’t read the receipt. Try again, or type the total.');
+  }
+  const body = await response.json().catch(() => null) as
+    { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
+  const answer = body?.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text ?? '').join('') ?? '';
+  try {
+    return cleanReceipt(JSON.parse(answer));
+  } catch {
+    throw new Failure(502, 'scan_failed', 'Couldn’t read the receipt. Try a clearer photo, or type the total.');
+  }
+}
+
+export async function handleRequest(request: Request, env: Env, fetcher: Fetch = fetch): Promise<Response> {
+  const headers = corsHeaders(request, env);
+  const reply = (status: number, body: unknown) => new Response(JSON.stringify(body), {
+    status, headers: { ...headers, 'content-type': 'application/json', 'cache-control': 'no-store' },
+  });
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+  try {
+    if (request.method !== 'POST') throw new Failure(405, 'bad_request', 'Use POST.');
+    if (!/^Bearer\s+\S+/i.test(request.headers.get('authorization') ?? '')) {
+      throw new Failure(401, 'signed_out', 'Sign in again to scan receipts.');
+    }
+    if (!env.GEMINI_API_KEY) throw new Failure(503, 'not_configured', 'Receipt scanning isn’t set up yet.');
+    if (Number(request.headers.get('content-length') ?? 0) > MAX_BODY_CHARS) {
+      throw new Failure(413, 'too_large', 'The photos are too large. Try again with fewer or smaller photos.');
+    }
+    const raw = await request.text();
+    if (raw.length > MAX_BODY_CHARS) throw new Failure(413, 'too_large', 'The photos are too large. Try again with fewer or smaller photos.');
+    let body: unknown;
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      throw new Failure(400, 'bad_request', 'The request could not be read.');
+    }
+    const images = readImages(body);
+    const scansLeft = await useAllowance(request, env, fetcher);
+    const receipt = await askGemini(images, env, fetcher);
+    return reply(200, { receipt, scans_left: scansLeft });
+  } catch (error) {
+    if (error instanceof Failure) return reply(error.status, { error: error.code, message: error.message });
+    console.error('scan-receipt: unexpected failure');
+    return reply(500, { error: 'unexpected', message: 'Something went wrong. Try again, or type the total.' });
+  }
+}
+
+// Starts the server only in the Supabase (Deno) runtime, so tests can import this file in Node.
+const deno = (globalThis as unknown as {
+  Deno?: { serve(handler: (request: Request) => Promise<Response>): void; env: { toObject(): Record<string, string> } };
+}).Deno;
+if (deno) deno.serve(request => handleRequest(request, deno.env.toObject() as Env));

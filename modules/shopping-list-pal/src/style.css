@@ -184,3 +184,48 @@ dialog.sheet .price-row .row-fields { grid-row: 2; }
 .mod-shopping .price-history li { display: flex; align-items: center; padding: 6px 0; font-size: .86rem; }
 .mod-shopping .price-history li small { display: block; color: var(--muted); font-size: .76rem; }
 @media (max-width: 440px) { .mod-shopping .tabs button svg { display: none; } }
+dialog.sheet .scan-button { display: flex; align-items: center; justify-content: center; gap: 7px; width: 100%; min-height: 46px; margin: 2px 0 0; }
+dialog.sheet .scan-button + .hint { margin: 4px 0 10px; }
+dialog.scan .scan-photos { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 10px; }
+dialog.scan .scan-photos li { display: block; border: 0; padding: 0; min-width: 0; }
+dialog.scan .scan-photos canvas { display: block; max-width: 100%; max-height: 52vh; width: auto; height: auto; margin: 0 auto; border-radius: 10px; border: 1px solid var(--line); background: var(--soft); }
+dialog.scan .scan-photos canvas.covering { touch-action: none; cursor: crosshair; outline: 3px solid var(--focus); outline-offset: 2px; }
+dialog.scan .photo-actions { display: flex; gap: 4px; justify-content: center; margin-top: 4px; }
+dialog.scan .photo-actions button { min-height: 40px; display: inline-flex; align-items: center; gap: 5px; color: var(--action); }
+dialog.scan .photo-actions button[aria-pressed=true] { background: var(--soft); }
+dialog.scan .photo-actions .remove { width: auto; margin: 0; color: var(--red); }
+dialog.scan #scan-add { min-height: 44px; color: var(--action); display: inline-flex; align-items: center; gap: 5px; }
+dialog.scan .scan-privacy { margin: 6px 0 10px; font-size: .82rem; color: var(--muted); }
+dialog.scan .scan-privacy summary { min-height: 40px; display: flex; align-items: center; font-weight: 700; color: var(--action); cursor: pointer; }
+dialog.scan .scan-privacy p { margin: 0 0 4px; }
+dialog.scan .scan-head { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+dialog.scan .scan-head .paid { grid-column: 1 / -1; }
+dialog.scan .scan-head select, dialog.scan .scan-head input[type=date] { margin-top: 3px; }
+dialog.scan .replace-note { margin: 8px 0 0; padding: 8px 10px; border-radius: 10px; background: var(--other); font-size: .82rem; font-weight: 600; }
+dialog.scan #scan-totals { padding: 8px 10px; border-radius: 10px; background: var(--produce); }
+dialog.scan #scan-totals[data-mismatch] { background: var(--other); }
+dialog.scan #scan-extras { min-height: 44px; color: var(--action); display: inline-flex; align-items: center; gap: 5px; }
+dialog.scan .scan-rows, dialog.scan .scan-adjustments { list-style: none; margin: 0; padding: 0; }
+dialog.scan .scan-row { display: grid; grid-template-columns: minmax(0, 1fr) 92px; gap: 6px; align-items: center; padding: 9px 8px; margin: 0 -8px; border-bottom: 1px solid var(--row-rule); border-left: 4px solid transparent; }
+dialog.scan .scan-row + .scan-row { border-top: 0; }
+dialog.scan .scan-row[data-state=low] { border-left-color: var(--red); }
+dialog.scan .scan-row[data-state=medium] { border-left-color: var(--offline); }
+dialog.scan .scan-line { min-width: 0; }
+dialog.scan .receipt-text { display: block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .84rem; font-weight: 650; overflow-wrap: anywhere; }
+dialog.scan .scan-line small { display: block; color: var(--muted); font-size: .74rem; }
+dialog.scan .badges { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px; margin: 3px 0 1px; }
+dialog.scan .badge { font-size: .7rem; font-weight: 750; padding: 1px 7px; border-radius: 8px; background: var(--soft); color: var(--muted); }
+dialog.scan .badge.matched, dialog.scan .badge.chosen { background: var(--produce); color: var(--bought); }
+dialog.scan .badge.warn { background: var(--other); color: var(--offline); }
+dialog.scan .badge.unmatched { background: var(--danger-fill); color: var(--danger-ink); }
+dialog.scan .scan-row .money-input { margin: 0; }
+dialog.scan .scan-row select[data-choice] { grid-column: 1 / -1; }
+dialog.scan .picks { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+dialog.scan .picks .chip { background: var(--paper); font-weight: 650; text-align: left; min-height: 38px; }
+dialog.scan .extra-fields { grid-column: 1 / -1; display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 6px; }
+dialog.scan .extra-fields input, dialog.scan .extra-fields select { margin-top: 2px; }
+dialog.scan .scan-adjustments li { display: block; border-bottom: 1px solid var(--row-rule); }
+dialog.scan .scan-adjustments .check span { min-width: 0; }
+dialog.scan .scan-adjustments .check { font-weight: 600; font-size: .88rem; }
+dialog.scan .scan-adjustments .check small { display: block; color: var(--muted); font-size: .74rem; font-weight: 500; }
+dialog.scan .scan-adjustments .check strong { margin-left: auto; font-variant-numeric: tabular-nums; }

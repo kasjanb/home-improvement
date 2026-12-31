@@ -10,6 +10,13 @@ After you’ve opened the list online on a device, the installed Home Hub can re
 
 **Price history and reports.** The **Spending** tab shows a period (this month, last month, last 3 months or this year) split by store and by aisle category. Spending without item prices is shown as **Not itemised**. It also shows the last six months and the products you buy most often. Each product shows its latest price per pack, kg or litre. It is marked **Up**, **Down** or **Unchanged** compared with the last time you bought the same product (same name and variant) at the same store, or **No comparable purchase**. Tap a product to see its full price history. Prices in Trip history show the same comparison.
 
+**Receipt scanning.** In **Add spending**, **Edit spending** or **Log a shop**, tap **Scan receipt** and take a photo, or pick one. For a long receipt, add up to 3 photos from top to bottom. To hide something such as a loyalty card number or the last digits of a bank card, tap **Cover an area** and drag across it. **Read receipt** sends only the photos to Google Gemini. Hidden photo details such as location are removed first, and no name, email or account details are sent. Then **Check the receipt** lists every line. Lines that need a decision are shown first:
+- **Matched** lines are preselected because you confirmed that receipt name before, or the name spells out exactly one list item.
+- **Check** lines offer one-tap suggestions.
+- **Not matched** lines must be assigned to a list item or a product you've bought before. You can also add them as a new item, mark them as a charge such as a bag, or ignore them if they're duplicates or misread.
+
+You can correct any amount, the store, the date and the total paid. The screen shows whether the lines add up to the receipt total. Nothing is saved until you tap **Save receipt**, which replaces any item prices already typed for that trip. A retried save never records the receipt twice. Your confirmed choices teach the app that store's receipt names for next time. Photos aren't stored. If scanning isn't set up or fails, type the total as usual.
+
 Theme, full screen and sign-out are in the Home Hub menu.
 
 ## Set up the backend
@@ -19,6 +26,22 @@ Theme, full screen and sign-out are in the Home Hub menu.
 3. In Supabase, go to **Authentication → Sign In / Providers → Google** and copy the displayed callback URL. Back in Google Cloud, go to **Google Auth Platform → Clients → Create client**, choose **Web application**, and add the callback as an **Authorized redirect URI**. It will look like `https://YOUR_PROJECT_REF.supabase.co/auth/v1/callback`. Save and copy the Google client ID and client secret into the Supabase Google provider settings, enable the provider, and save. Never put the Google secret in GitHub or the frontend.
 4. In Supabase **Authentication → URL Configuration**, set **Site URL** to `https://kasjanb.github.io/home-improvement/` (or your real Pages URL) and allow it under **Redirect URLs**, as described in [Supabase settings](../../README.md#supabase-settings). For local sign-in, also add `http://localhost:5173/` exactly. Leave new user sign-ups enabled until both accounts have signed in once.
 5. In your Supabase dashboard, copy the project ID from the address bar: `https://supabase.com/dashboard/project/<project-id>`. Your **Project URL** is `https://<project-id>.supabase.co`. Open **Project Settings** (gear icon) → **API Keys** and copy the **Publishable key** (`sb_publishable_…`). If you don’t have a publishable key, use the legacy **anon public** key from the same API Keys page. These are the only backend values that go into the web build. Don’t use a service-role key, secret key, or database password.
+
+## Set up receipt scanning
+
+Scanning is optional. Everything else works without it. You only need a browser for these steps.
+
+1. **Run the database update.** In Supabase **SQL Editor → New query**, paste and run [013 — Shopping receipts](../../supabase/migrations/013_shopping_receipts.sql) once. It needs 008 and 009 first.
+2. **Create a Gemini API key.** Open [Google AI Studio → API keys](https://aistudio.google.com/api-keys) and sign in with a Google account. Choose **Create API key**, pick or create a project, and copy the key. Don't set up billing; the free tier is enough. On the free tier, Google may use what's sent to improve its products. Keep the key private: never paste it into GitHub, the app or a chat.
+3. **Store the key in Supabase.** In your Supabase project, open **Edge Functions → Secrets**. Add a secret named `GEMINI_API_KEY`, paste the key as its value, and save.
+4. **Deploy the function.**
+   1. In Supabase, open **Edge Functions → Deploy a new function → Via Editor** and name it exactly `scan-receipt`.
+   2. Delete the example code and paste everything from [`scan-receipt/index.ts`](https://raw.githubusercontent.com/kasjanb/home-improvement/main/supabase/functions/scan-receipt/index.ts). If the repository is private, open [`index.ts` on GitHub](../../supabase/functions/scan-receipt/index.ts) and use **Copy raw file**.
+   3. Choose **Deploy function**.
+   4. Leave JWT verification on. If every scan says **Sign in again**, open the function's **Details**, turn off its JWT verification setting (labelled **Verify JWT** or **Enforce JWT verification**), and save. The function still checks that the caller is a signed-in household member.
+5. **Try it.** Open Home Hub, finish or open a trip, tap **Add spending → Scan receipt**, and scan a receipt.
+
+The function allows calls from `https://kasjanb.github.io`. If Home Hub is published at another address, add a secret named `ALLOWED_ORIGINS` with that origin, for example `https://example.github.io`. To try another free Gemini model, add a `GEMINI_MODEL` secret, for example `gemini-helium`. The default is `gemini-3.8-flash`. If you prefer the CLI, run `npx supabase login`, then `npx supabase link --project-ref <project-id>`, then `npx supabase secrets set GEMINI_API_KEY=<key>`, then `npx supabase functions deploy scan-receipt`.
 
 ## Deploy and share
 
@@ -37,4 +60,4 @@ Theme, full screen and sign-out are in the Home Hub menu.
 
 ## Develop locally
 
-Run Shopping List Pal inside Home Hub; see [Develop, test and deploy](../../README.md#develop-test-and-deploy). Run `npm run test:db -w shopping-list-pal` for the Postgres policy, trip-state and spending tests. `npm test -w hub` includes the phone-browser flows in `tests/shopping.spec.ts`; set `SHOPPING_SCREENSHOTS=<folder>` to save screenshots. The browser tests use a stubbed Supabase service, so test real Google sign-in and Realtime separately on the hosted project.
+Run Shopping List Pal inside Home Hub; see [Develop, test and deploy](../../README.md#develop-test-and-deploy). Run `npm run test:db -w shopping-list-pal` for the Postgres policy, trip-state, spending and receipt tests, plus the receipt-matching and `scan-receipt` function tests. These use synthetic receipts and a stubbed Gemini API. `npm test -w hub` includes the phone-browser flows in `tests/shopping.spec.ts`; set `SHOPPING_SCREENSHOTS=<folder>` to save screenshots. The browser tests use a stubbed Supabase service, so test real Google sign-in and Realtime separately on the hosted project.

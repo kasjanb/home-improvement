@@ -3,6 +3,7 @@ import { categories, suggestCategory, type Category, type Item } from './model';
 import { calendarDay, formatPence, parsePence, parseQuantity, penceInput } from './money';
 import type { Excluded, PeriodTotal, SpendLine, Spending, TripSpend, Unit } from './spending';
 import { priceChangeText } from './report-view';
+import { cameraIcon } from './scan-view';
 import { esc } from './text';
 
 export type SpendingState =
@@ -117,6 +118,8 @@ export function renderSpendEditor(form: HTMLElement, ctx: EditorContext) {
   form.innerHTML = `
     <h2 id="spend-title">${esc(ctx.title)}</h2>
     <p class="spend-sub">${esc(ctx.subtitle)}</p>
+    <button type="button" id="spend-scan" class="secondary scan-button">${cameraIcon()} Scan receipt</button>
+    <p class="hint">Reads the receipt for you. You check every line before it’s saved.</p>
     <fieldset class="stores"><legend>Store</legend>
       <div class="chips">${stores.map(name => `<label class="chip"><input type="radio" name="store" value="${esc(name)}" ${name === ctx.store ? 'checked' : ''}>${esc(name)}</label>`).join('')}
         <label class="chip"><input type="radio" name="store" value="" ${ctx.store ? '' : 'checked'}>Other</label></div>

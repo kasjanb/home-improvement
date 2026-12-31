@@ -96,6 +96,10 @@ export function renderShell(root: HTMLElement) {
       <dialog id="spend-dialog" class="sheet" aria-labelledby="spend-title">
         <form id="spend-form" novalidate></form>
       </dialog>
+      <dialog id="scan-dialog" class="sheet scan" aria-labelledby="scan-title">
+        <form id="scan-form" novalidate></form>
+      </dialog>
+      <input type="file" id="scan-file" accept="image/*" multiple hidden aria-hidden="true" tabindex="-1">
       <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-description">
         <form method="dialog">
           <h2 id="remove-title">Remove item?</h2>

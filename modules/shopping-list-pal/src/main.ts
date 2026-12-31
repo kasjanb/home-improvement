@@ -6,6 +6,7 @@ import { londonDate, parsePence, penceInput } from './money';
 import { rangeDates, renderReport, type RangeKey, type ReportState } from './report-view';
 import { spendingApi, spendingMissing, type ProductPrices, type SpendLine } from './spending';
 import { extraRow, readSpendEditor, reconcileText, renderBudget, renderSpendEditor, type SpendingState } from './spend-view';
+import { createScanner } from './scan';
 import { forgetOffline, pendingOffline, ShopSync } from './sync';
 import { date } from './text';
 import { renderHistory, renderItems, renderShell } from './view';
@@ -31,7 +32,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   let spendRequest = 0;
   let historyLines: SpendLine[] | null = null;
   let promptTrip: string | null = null;
-  let editor: { trip: string; log: boolean; revision: number; items: Item[] } | null = null;
+  let editor: { trip: string; log: boolean; revision: number; items: Item[]; lines: number } | null = null;
   let spendBusy = false;
   let report: ReportState = { status: 'loading', data: null };
   let reportRange: RangeKey = 'month';
@@ -531,7 +532,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     if (shop !== current) return;
     const today = londonDate();
     const logged = !tripId || !!spend?.logged;
-    editor = { trip: tripId ?? crypto.randomUUID(), log: !tripId, revision: spend?.revision ?? 0, items };
+    editor = { trip: tripId ?? crypto.randomUUID(), log: !tripId, revision: spend?.revision ?? 0, items, lines: lines.length };
     if (promptTrip === tripId) promptTrip = null;
     renderSpendEditor(spendForm, {
       title: !tripId ? 'Log a shop' : spend ? 'Edit spending' : 'Add spending',
@@ -654,7 +655,14 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     if (!(event.target instanceof Element)) return;
     const target = event.target.closest('button');
     if (!target) return;
-    if (target.id === 'spend-cancel') spendDialog.close();
+    if (target.id === 'spend-scan' && editor && spending.data) {
+      const entered = readSpendEditor(spendForm, editor.items, true);
+      scanner.start({
+        trip: editor.trip, log: editor.log, revision: editor.revision, items: editor.items, replaces: editor.lines,
+        stores: spending.data.stores, store: entered.ok && entered.store ? entered.store : spending.data.stores[0] ?? '',
+        date: entered.ok && entered.date ? entered.date : londonDate(), maxDate: londonDate(),
+      });
+    } else if (target.id === 'spend-cancel') spendDialog.close();
     else if (target.id === 'spend-delete') void deleteSpend(target);
     else if (target.id === 'add-extra') {
       const list = spendForm.querySelector('#spend-extras')!;
@@ -674,6 +682,18 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   };
   button('finish-prompt').onclick = () => { if (promptTrip) void openEditor(promptTrip); };
 
+  const scanner = createScanner(el<HTMLDialogElement>('scan-dialog'), el<HTMLFormElement>('scan-form'), input('scan-file'), spendApi, {
+    online: () => !!shop?.ready,
+    message: spendMessage,
+    async saved(target) {
+      const current = shop;
+      if (editor?.trip === target.trip && spendDialog.open) spendDialog.close();
+      if (promptTrip === target.trip) promptTrip = null;
+      showNotice('Receipt saved.');
+      if (shop === current) await loadSpending();
+    },
+  });
+
   resetForm();
   shop = new ShopSync(session.client, session.user, session.authenticated, render, showNotice);
   shop.start();
@@ -686,6 +706,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       stopDictation();
       shop?.dispose(false);
       shop = null;
+      scanner.close();
       for (const open of [dialog, removeDialog, spendDialog]) if (open.open) open.close();
       root.replaceChildren();
       root.classList.remove('mod-shopping');

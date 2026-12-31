@@ -1,6 +1,7 @@
 import type { SupabaseClient } from '@home-improvement/shared/auth';
 import { ShopError } from './backend';
 import type { Category } from './model';
+import type { ReceiptContext, ReceiptLine, ScannedReceipt } from './receipt';
 
 export type Unit = 'each' | 'kg' | 'l';
 
@@ -132,11 +133,47 @@ export function spendingApi(db: SupabaseClient) {
       check(error, status);
       return data;
     },
+    async receiptContext(store: string): Promise<ReceiptContext> {
+      const { data, error, status } = await db.rpc('shopping_receipt_context', { p_store: store });
+      check(error, status);
+      return data ?? { aliases: [], products: [] };
+    },
+    /** Saves a reviewed receipt; retrying with the same import ID never records it twice. */
+    async saveReceipt(importId: string, draft: Omit<SpendDraft, 'lines'> & { lines: ReceiptLine[] }): Promise<number> {
+      const { data, error, status } = await db.rpc('shopping_save_receipt', {
+        p_import: importId, p_trip: draft.trip, p_revision: draft.revision, p_log: draft.log, p_store: draft.store,
+        p_purchased_on: draft.purchased_on, p_paid_pence: draft.paid_pence,
+        p_adjust_pence: draft.adjust_pence, p_complete: draft.complete, p_lines: draft.lines,
+      });
+      check(error, status);
+      return data;
+    },
+    /** Sends only the photos to the scan-receipt Edge Function, which reads them with Gemini. */
+    async scan(images: { mime_type: string; data: string }[]): Promise<{ receipt: ScannedReceipt; scans_left: number }> {
+      const { data, error } = await db.functions.invoke('scan-receipt', { body: { images } });
+      if (!error) return data;
+      const response = (error as { context?: unknown }).context;
+      if (response instanceof Response) {
+        const body = await response.clone().json().catch(() => null) as { error?: string; message?: string } | null;
+        if (body?.error && body.message) throw new ScanError(body.message, body.error);
+        if (response.status === 404) throw new ScanError('Receipt scanning isn’t set up yet. Type the total instead.', 'not_deployed');
+        throw new ScanError('Couldn’t read the receipt. Try again, or type the total.', `http_${response.status}`);
+      }
+      throw new ScanError('Couldn’t reach the receipt reader. Check your connection and try again.', 'offline');
+    },
     async remove(trip: string, revision: number) {
       const { error, status } = await db.rpc('shopping_delete_spend', { p_trip: trip, p_revision: revision });
       check(error, status);
     },
   };
+}
+
+export class ScanError extends Error {
+  readonly code: string;
+  constructor(message: string, code: string) {
+    super(message);
+    this.code = code;
+  }
 }
 
 /** True when the backend hasn't had the spending migration applied yet. */
