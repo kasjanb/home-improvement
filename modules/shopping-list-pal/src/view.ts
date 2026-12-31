@@ -10,6 +10,7 @@ const paths = {
   fish: '<path d="M3 12s4-6 9-6c4 0 7 6 7 6s-3 6-7 6c-5 0-9-6-9-6Zm15 0 4-3v6l-4-3Z"/><path d="M9 11h.01"/>',
   box: '<path d="M4 8h16v13H4zM3 4h18v4H3zm7 8h4"/>',
   finish: '<path d="M5 21V4m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0"/>',
+  pound: '<path d="M17 6.5A4 4 0 0 0 9 8v12m-3 0h12M6 13h8"/>',
 } as const;
 
 function shoppingIcon(name: keyof typeof paths, size = 20) {
@@ -29,6 +30,7 @@ export function renderShell(root: HTMLElement) {
         <nav class="tabs" aria-label="Shopping views">
           <button type="button" id="list-tab" aria-pressed="true">${icon('list', 18)} Shopping list</button>
           <button type="button" id="history-tab" aria-pressed="false">${icon('history', 18)} Trip history</button>
+          <button type="button" id="spending-tab" aria-pressed="false">${shoppingIcon('pound', 18)} Spending</button>
         </nav>
         <div class="statusline"><span id="sync-state" role="status"></span> <button id="retry" type="button" hidden>Retry</button></div>
         <p id="notice" class="notice" role="status" hidden></p>
@@ -71,6 +73,14 @@ export function renderShell(root: HTMLElement) {
           </section>
           <section id="budget" class="budget" aria-label="Spending totals"></section>
           <div id="history"></div>
+        </section>
+        <section id="spending-page" aria-labelledby="spending-heading" hidden>
+          <section class="summary">
+            <p class="eyebrow">THE WEEKLY SHOP</p>
+            <h2 id="spending-heading">Spending</h2>
+            <p>Where the money goes, and whether prices went up or down.</p>
+          </section>
+          <div id="report"></div>
         </section>
       </div>
       <dialog id="finish-dialog" aria-labelledby="finish-title">

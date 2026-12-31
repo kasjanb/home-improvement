@@ -195,3 +195,49 @@ test('records trip spending with week and month totals for members only', async 
     await db.close();
   }
 });
+
+test('compares prices with the last comparable purchase and reports spending', async () => {
+  const { db, alice, outsider, as, one } = await household([...base, '008_shopping_spending.sql', '009_shopping_price_history.sql']);
+  try {
+    await as(alice);
+    const ids = [1, 2, 3, 4].map(n => `00000000-0000-4000-8000-0000000000b${n}`);
+    const line = (label, amount_pence, extra = {}) => ({ label, category: 'produce', amount_pence, ...extra });
+    const shop = (trip, store, day, paid, adjust, complete, lines) =>
+      db.query(save, [trip, 0, true, store, day, paid, adjust, complete, JSON.stringify(lines)]);
+    await shop(ids[0], "Sainsbury's", '2026-03-02', 2000, 0, false, [
+      line('Lemons', 130), line('Salmon', 650, { category: 'chilled' }), line('Bananas', 130, { quantity: 0.65, unit: 'kg' })]);
+    await shop(ids[1], 'M&S', '2026-03-05', 300, 0, false, [line('Lemons', 200)]);
+    await shop(ids[2], "Sainsbury's", '2026-03-09', null, -10, true, [
+      line('Lemons', 140), line(' lemons', 140), line('Bananas', 190, { quantity: 1, unit: 'kg' })]);
+    await shop(ids[3], "Sainsbury's", '2026-03-10', null, 0, false, [line('Bread', 100, { category: 'other' })]);
+
+    const lines = (await one('select public.shopping_trip_spend($1) as data', [ids[2]])).data.lines;
+    assert.deepEqual(lines.map(entry => [entry.label, Number(entry.unit_pence), Number(entry.previous_unit_pence), entry.previous_on]), [
+      ['Lemons', 140, 130, '2026-03-02'], ['lemons', 140, 130, '2026-03-02'], ['Bananas', 190, 200, '2026-03-02']]);
+    const lemons = lines[0].product_id;
+    const history = (await one('select public.shopping_product_prices($1) as data', [lemons])).data;
+    assert.equal(history.product.name, 'Lemons');
+    assert.deepEqual(history.prices.map(price => [price.store, Number(price.quantity), Number(price.unit_pence), price.previous_unit_pence]),
+      [["Sainsbury's", 2, 140, 130], ['M&S', 1, 200, null], ["Sainsbury's", 1, 130, null]]);
+
+    const report = (await one("select public.shopping_report('2026-03-01', '2026-03-31') as data")).data;
+    assert.deepEqual(report.total, { spent_pence: 2760, counted: 3, partial: 1, partial_pence: 100, unrecorded: 0, itemised_pence: 1580 });
+    assert.deepEqual(report.stores, [{ store: "Sainsbury's", spent_pence: 2460, trips: 2 }, { store: 'M&S', spent_pence: 300, trips: 1 }]);
+    assert.deepEqual(report.categories, [{ category: 'produce', spent_pence: 930 }, { category: 'chilled', spent_pence: 650 }]);
+    assert.deepEqual(report.months.map(month => [month.month, month.spent_pence, month.trips]).slice(-2), [['2026-02-01', 0, 0], ['2026-03-01', 2760, 3]]);
+    assert.equal(report.months.length, 6);
+    assert.deepEqual(report.products.map(product => [product.name, product.trips]).slice(0, 2), [['Lemons', 3], ['Bananas', 2]]);
+    assert.deepEqual([report.products[0].latest.store, Number(report.products[0].latest.unit_pence), Number(report.products[0].latest.previous_unit_pence)],
+      ["Sainsbury's", 140, 130]);
+    assert.equal((await one("select public.shopping_report('2026-04-01', '2026-04-30') as data")).data.total.spent_pence, 0);
+
+    await as(outsider);
+    const hidden = (await one("select public.shopping_report('2026-03-01', '2026-03-31') as data")).data;
+    assert.deepEqual([hidden.total.spent_pence, hidden.stores, hidden.products], [0, [], []]);
+    assert.deepEqual((await one('select public.shopping_product_prices($1) as data', [lemons])).data, { product: null, prices: [] });
+    await db.exec('reset role; set role anon;');
+    await assert.rejects(db.query("select public.shopping_report('2026-03-01', '2026-03-31')"), { code: '42501' });
+  } finally {
+    await db.close();
+  }
+});

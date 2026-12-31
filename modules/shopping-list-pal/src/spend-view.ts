@@ -1,7 +1,8 @@
 import { icon } from '@home-improvement/shared/icons';
 import { categories, suggestCategory, type Category, type Item } from './model';
 import { calendarDay, formatPence, parsePence, parseQuantity, penceInput } from './money';
-import type { PeriodTotal, SpendLine, Spending, TripSpend, Unit } from './spending';
+import type { Excluded, PeriodTotal, SpendLine, Spending, TripSpend, Unit } from './spending';
+import { priceChangeText } from './report-view';
 import { esc } from './text';
 
 export type SpendingState =
@@ -151,7 +152,7 @@ export function renderSpendEditor(form: HTMLElement, ctx: EditorContext) {
 }
 
 export type EditorResult =
-  | { ok: true; store: string; date: string; paid: number | null; adjust: number; complete: boolean; lines: Omit<SpendLine, 'product_id'>[]; itemised: number }
+  | { ok: true; store: string; date: string; paid: number | null; adjust: number; complete: boolean; lines: Omit<SpendLine, Excluded>[]; itemised: number }
   | { ok: false; message: string; focus?: HTMLElement };
 
 export function readSpendEditor(form: HTMLElement, items: Item[], partial = false): EditorResult {
@@ -161,7 +162,7 @@ export function readSpendEditor(form: HTMLElement, items: Item[], partial = fals
   const date = field('#spend-date').value;
   const paid = parsePence(field('#spend-paid').value);
   const adjust = parsePence(field('#spend-adjust').value, true);
-  const lines: Omit<SpendLine, 'product_id'>[] = [];
+  const lines: Omit<SpendLine, Excluded>[] = [];
   if (paid === undefined) return { ok: false, message: 'Enter the total paid as pounds and pence, e.g. 52.40.', focus: field('#spend-paid') };
   if (adjust === undefined) return { ok: false, message: 'Enter the basket discount or fee as pounds and pence, e.g. -2.00.', focus: field('#spend-adjust') };
   for (const row of form.querySelectorAll<HTMLElement>('.price-row')) {
@@ -209,5 +210,7 @@ export function lineDetail(line: SpendLine) {
     parts.push(`${line.quantity} × ${formatPence(Math.round(line.amount_pence / line.quantity))}`);
   }
   if (line.saving_pence) parts.push(`saved ${formatPence(line.saving_pence)}`);
+  const change = priceChangeText(line, line.unit);
+  if (change) parts.push(change);
   return parts.join(' · ');
 }

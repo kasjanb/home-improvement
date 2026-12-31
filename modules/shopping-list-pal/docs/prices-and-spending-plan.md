@@ -4,7 +4,7 @@
 
 Start by making it easy to enter **just the amount paid**. A confirmed receipt total counts toward the weekly and monthly budget even if none of its items has a price yet. Add prices when useful, record extras and shopping at other stores, and keep each purchase dated. Next, show whether the same product cost more or less than last time. Finally, let a receipt photo fill in a draft for review. Try scanning on the phone first; consider an optional cloud service only if testing shows a meaningful benefit.
 
-This is a future design for the shared Home Hub PWA, starting with UK grocery trips at Sainsbury's and M&S in GBP. It does not change the app, database, or deployment.
+This design is for the shared Home Hub PWA, starting with UK grocery trips at Sainsbury's and M&S in GBP. **Status:** Phases 1 and 2 are built (migrations [008](../../../supabase/migrations/008_shopping_spending.sql) and [009](../../../supabase/migrations/009_shopping_price_history.sql)). Phase 3, receipt scanning, hasn't started; see [the review list](../REVIEW.md).
 
 ## Starting point
 

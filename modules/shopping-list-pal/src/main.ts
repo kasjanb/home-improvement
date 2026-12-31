@@ -3,7 +3,8 @@ import type { ModuleSession, MountedModule } from '@home-improvement/shared/modu
 import { ShopError } from './backend';
 import { categories, splitDictation, suggestCategory, type Category, type Item } from './model';
 import { londonDate, parsePence, penceInput } from './money';
-import { spendingApi, spendingMissing, type SpendLine } from './spending';
+import { rangeDates, renderReport, type RangeKey, type ReportState } from './report-view';
+import { spendingApi, spendingMissing, type ProductPrices, type SpendLine } from './spending';
 import { extraRow, readSpendEditor, reconcileText, renderBudget, renderSpendEditor, type SpendingState } from './spend-view';
 import { forgetOffline, pendingOffline, ShopSync } from './sync';
 import { date } from './text';
@@ -32,8 +33,15 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   let promptTrip: string | null = null;
   let editor: { trip: string; log: boolean; revision: number; items: Item[] } | null = null;
   let spendBusy = false;
+  let report: ReportState = { status: 'loading', data: null };
+  let reportRange: RangeKey = 'month';
+  let reportSeen = '';
+  let reportRequest = 0;
+  let openedProduct: string | null = null;
+  let productPrices: ProductPrices | null = null;
+  let productStatus = '';
   let shop: ShopSync | null = null;
-  let tab: 'list' | 'history' = 'list';
+  let tab: 'list' | 'history' | 'spending' = 'list';
   let busy = false;
   let editing: Item | null = null;
   let finishTarget: string | null = null;
@@ -87,8 +95,10 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     button('finish-prompt').hidden = !promptTrip || spending.status !== 'ready' || !shop.ready;
     button('list-tab').setAttribute('aria-pressed', String(tab === 'list'));
     button('history-tab').setAttribute('aria-pressed', String(tab === 'history'));
+    button('spending-tab').setAttribute('aria-pressed', String(tab === 'spending'));
     el('list-page').hidden = tab !== 'list';
     el('history-page').hidden = tab !== 'history';
+    el('spending-page').hidden = tab !== 'spending';
     for (const control of [input('item-name'), input('quantity'), input('variant'), category, button('submit-item'), button('voice'), button('remove-item')]) {
       control.disabled = !canEdit;
     }
@@ -103,6 +113,11 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       previous = new Map(items.map(item => [item.id, item.checked]));
       button('finish').disabled = !canEdit || !items.length || !!shop.pending;
       button('finish').title = shop.pending ? 'Wait for checkmarks to sync before finishing' : '';
+    } else if (tab === 'spending') {
+      const key = `${shop.version}:${reportRange}`;
+      if (shop.ready && reportSeen !== key) void loadReport(key);
+      renderReport(el('report'), spending.status === 'missing' ? { status: 'missing', data: null } : report,
+        reportRange, openedProduct, productPrices, productStatus);
     } else {
       renderBudget(el('budget'), spending, shop.ready);
       renderHistory(el('history'), snapshot, opened, historyItems, historyStatus, {
@@ -168,6 +183,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   input('item-name').oninput = refreshSuggestion;
   button('list-tab').onclick = () => { tab = 'list'; render(); };
   button('history-tab').onclick = () => { tab = 'history'; render(); };
+  button('spending-tab').onclick = () => { tab = 'spending'; render(); };
   button('retry').onclick = button('gate-retry').onclick = () => shop?.refresh();
 
   el('groups').onclick = event => {
@@ -417,6 +433,61 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     }
     render();
   }
+
+  async function loadReport(key: string) {
+    const current = shop;
+    if (!current) return;
+    reportSeen = key;
+    const request = ++reportRequest;
+    const [from, to] = rangeDates(reportRange, londonDate());
+    const product = openedProduct;
+    try {
+      const [data, prices] = await Promise.all([
+        spendApi.report(from, to),
+        product && productPrices ? spendApi.productPrices(product) : null,
+      ]);
+      if (request !== reportRequest || shop !== current) return;
+      report = { status: 'ready', data };
+      if (prices && product === openedProduct) productPrices = prices;
+    } catch (error) {
+      if (request !== reportRequest || shop !== current) return;
+      if (spendingMissing(error)) report = { status: 'missing', data: null };
+      else {
+        report = { status: 'error', data: report.data };
+        console.error('Loading shopping report failed', error);
+      }
+    }
+    render();
+  }
+
+  el('report').onclick = async event => {
+    if (!(event.target instanceof Element) || !shop) return;
+    const range = event.target.closest<HTMLElement>('[data-range]')?.dataset.range as RangeKey | undefined;
+    if (range) {
+      if (range !== reportRange) {
+        reportRange = range;
+        report = { status: 'loading', data: null };
+      }
+      render();
+      return;
+    }
+    const product = event.target.closest<HTMLElement>('[data-product]')?.dataset.product;
+    if (!product) return;
+    const current = shop;
+    openedProduct = openedProduct === product ? null : product;
+    productPrices = null;
+    productStatus = current.ready ? 'Loading prices…' : 'Reconnect, then tap the product again.';
+    render();
+    if (!openedProduct || !current.ready) return;
+    try {
+      const prices = await spendApi.productPrices(product);
+      if (openedProduct === product && shop === current) productPrices = prices;
+    } catch (error) {
+      if (openedProduct === product) productStatus = 'Couldn’t load prices. Tap the product to retry.';
+      console.error('Loading product prices failed', error);
+    }
+    if (shop === current) render();
+  };
 
   function spendError(message: string) {
     const alert = spendForm.querySelector<HTMLElement>('#spend-error');

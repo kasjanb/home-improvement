@@ -50,7 +50,40 @@ export interface SpendLine {
   quantity: number;
   unit: Unit;
   saving_pence: number;
+  /** Price per pack, kg or litre on this trip, and at the last comparable purchase (009+). */
+  unit_pence?: number | string | null;
+  previous_unit_pence?: number | string | null;
+  previous_on?: string | null;
 }
+
+export interface PriceObservation {
+  store: string;
+  unit: Unit;
+  purchased_on: string;
+  amount_pence?: number;
+  quantity?: number | string;
+  saving_pence?: number;
+  unit_pence: number | string;
+  previous_unit_pence: number | string | null;
+  previous_on: string | null;
+}
+
+export interface Report {
+  from: string;
+  to: string;
+  total: Omit<PeriodTotal, 'from' | 'to'> & { itemised_pence: number };
+  stores: { store: string; spent_pence: number; trips: number }[];
+  categories: { category: Category; spent_pence: number }[];
+  months: { month: string; spent_pence: number; trips: number }[];
+  products: { product_id: string; name: string; variant: string; category: Category; trips: number; latest: PriceObservation | null }[];
+}
+
+export interface ProductPrices {
+  product: { id: string; name: string; variant: string; category: Category } | null;
+  prices: PriceObservation[];
+}
+
+export type Excluded = 'product_id' | 'unit_pence' | 'previous_unit_pence' | 'previous_on';
 
 export interface SpendDraft {
   trip: string;
@@ -61,7 +94,7 @@ export interface SpendDraft {
   paid_pence: number | null;
   adjust_pence: number;
   complete: boolean;
-  lines: Omit<SpendLine, 'product_id'>[];
+  lines: Omit<SpendLine, Excluded>[];
 }
 
 function check(error: { message: string; code: string } | null, status: number) {
@@ -86,6 +119,16 @@ export function spendingApi(db: SupabaseClient) {
         p_purchased_on: draft.purchased_on, p_paid_pence: draft.paid_pence,
         p_adjust_pence: draft.adjust_pence, p_complete: draft.complete, p_lines: draft.lines,
       });
+      check(error, status);
+      return data;
+    },
+    async report(from: string, to: string): Promise<Report> {
+      const { data, error, status } = await db.rpc('shopping_report', { p_from: from, p_to: to });
+      check(error, status);
+      return data;
+    },
+    async productPrices(product: string): Promise<ProductPrices> {
+      const { data, error, status } = await db.rpc('shopping_product_prices', { p_product: product });
       check(error, status);
       return data;
     },

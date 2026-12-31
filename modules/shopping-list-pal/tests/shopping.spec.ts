@@ -30,11 +30,64 @@ async function chooseTheme(page: Page, theme?: string) {
   return value;
 }
 
-function fakeHousehold({ spending = true } = {}) {
+function fakeHousehold({ spending = true, reports = true } = {}) {
   let trip = randomUUID();
   const spends = new Map<string, Spend>();
   const stores = ["Sainsbury's", 'M&S'];
   let failNextSave = false;
+  // Mirrors 009: one observation per trip, product and unit; compared with the same store's previous one.
+  function observations() {
+    const result: { trip: string; product: string; store: string; unit: string; purchased_on: string; unit_pence: number; previous_unit_pence: number | null; previous_on: string | null }[] = [];
+    for (const spend of spends.values()) {
+      const groups = new Map<string, { amount: number; quantity: number; unit: string }>();
+      for (const line of spend.lines) {
+        const key = `${line.label.trim().toLowerCase()}|${line.variant.trim().toLowerCase()}|${line.unit}`;
+        const group = groups.get(key) ?? { amount: 0, quantity: 0, unit: line.unit };
+        group.amount += line.amount_pence;
+        group.quantity += line.quantity;
+        groups.set(key, group);
+      }
+      for (const [key, group] of groups) {
+        const product = key.split('|').slice(0, 2).join('|');
+        const earlier = result.filter(entry => entry.product === product && entry.store === spend.store && entry.unit === group.unit && entry.purchased_on <= spend.purchased_on).at(-1);
+        result.push({ trip: spend.trip_id, product, store: spend.store, unit: group.unit, purchased_on: spend.purchased_on,
+          unit_pence: Math.round(group.amount / group.quantity), previous_unit_pence: earlier?.unit_pence ?? null, previous_on: earlier?.purchased_on ?? null });
+      }
+    }
+    return result;
+  }
+  function report(from: string, to: string) {
+    const summary = spendingSummary();
+    const inside = summary.trips.filter(entry => entry.purchased_on >= from && entry.purchased_on <= to);
+    const counted = inside.filter(entry => entry.counted_pence !== null);
+    const stores = new Map<string, { spent_pence: number; trips: number }>();
+    for (const entry of counted) {
+      const row = stores.get(entry.store) ?? { spent_pence: 0, trips: 0 };
+      stores.set(entry.store, { spent_pence: row.spent_pence + entry.counted_pence!, trips: row.trips + 1 });
+    }
+    const categories = new Map<string, number>();
+    for (const entry of counted) for (const line of spends.get(entry.trip_id)!.lines) categories.set(line.category, (categories.get(line.category) ?? 0) + line.amount_pence);
+    const observed = observations();
+    const products = [...new Set(observed.filter(entry => entry.purchased_on >= from && entry.purchased_on <= to).map(entry => entry.product))].map(product => {
+      const [name, variant] = product.split('|');
+      const latest = observed.filter(entry => entry.product === product).at(-1)!;
+      return { product_id: product, name: name[0].toUpperCase() + name.slice(1), variant, category: 'produce', trips: observed.filter(entry => entry.product === product).length, latest };
+    }).sort((a, b) => b.trips - a.trips);
+    const month = summary.today.slice(0, 7);
+    return {
+      from, to,
+      total: { spent_pence: counted.reduce((sum, entry) => sum + entry.counted_pence!, 0), counted: counted.length, partial: 0, partial_pence: 0, unrecorded: 0,
+        itemised_pence: counted.reduce((sum, entry) => sum + entry.lines_pence, 0) },
+      stores: [...stores].map(([store, row]) => ({ store, ...row })).sort((a, b) => b.spent_pence - a.spent_pence),
+      categories: [...categories].map(([category, spent_pence]) => ({ category, spent_pence })).sort((a, b) => b.spent_pence - a.spent_pence),
+      months: [5, 4, 3, 2, 1, 0].map(back => {
+        const first = new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5)) - 1 - back, 1)).toISOString().slice(0, 10);
+        const rows = summary.trips.filter(entry => entry.counted_pence !== null && entry.purchased_on.slice(0, 7) === first.slice(0, 7));
+        return { month: first, spent_pence: rows.reduce((sum, entry) => sum + entry.counted_pence!, 0), trips: rows.length };
+      }),
+      products,
+    };
+  }
   function spendingSummary() {
     const today = londonDay(new Date());
     const weekStart = addDays(today, -((new Date(`${today}T12:00:00Z`).getUTCDay() + 6) % 7));
@@ -80,6 +133,12 @@ function fakeHousehold({ spending = true } = {}) {
   };
   return {
     add, finish, current, spends, failSave: () => { failNextSave = true; },
+    logged(store: string, purchased_on: string, paid_pence: number, lines: [string, number, Category?][]) {
+      const id = randomUUID();
+      history.unshift({ id, completed_at: new Date().toISOString(), total: 0, bought: 0 });
+      spends.set(id, { trip_id: id, logged: true, store, purchased_on, paid_pence, adjust_pence: 0, complete: false, revision: 1,
+        lines: lines.map(([label, amount_pence, category = 'produce']) => ({ item_id: null, label, variant: '', category, amount_pence, quantity: 1, unit: 'each', saving_pence: 0 })) });
+    },
     async connect(context: BrowserContext, who: keyof typeof shoppers = 'alice') {
       const id = shoppers[who];
       await context.addInitScript(userId => {
@@ -128,11 +187,23 @@ function fakeHousehold({ spending = true } = {}) {
             : { member: true, tripId: trip, items: current(), history });
         }
         if (who === 'outsider') return reply({ code: '42501', message: 'Not approved' }, 403);
-        if (/\/shopping_(spending|trip_spend|save_spend|delete_spend)$/.test(url.pathname)) {
-          if (!spending) return reply({ code: 'PGRST202', message: 'Could not find the function' }, 404);
+        if (/\/shopping_(spending|trip_spend|save_spend|delete_spend|report|product_prices)$/.test(url.pathname)) {
+          const later = /(report|product_prices)$/.test(url.pathname);
+          if (!spending || (later && !reports)) return reply({ code: 'PGRST202', message: 'Could not find the function' }, 404);
           const payload = request.postDataJSON() ?? {};
+          if (url.pathname.endsWith('/shopping_report')) return reply(report(payload.p_from, payload.p_to));
+          if (url.pathname.endsWith('/shopping_product_prices')) {
+            const prices = observations().filter(entry => entry.product === payload.p_product).reverse();
+            return reply({ product: { id: payload.p_product, name: payload.p_product, variant: '', category: 'produce' }, prices });
+          }
           if (url.pathname.endsWith('/shopping_spending')) return reply(spendingSummary());
-          if (url.pathname.endsWith('/shopping_trip_spend')) return reply({ lines: spends.get(payload.p_trip)?.lines ?? [] });
+          if (url.pathname.endsWith('/shopping_trip_spend')) {
+            const observed = reports ? observations().filter(entry => entry.trip === payload.p_trip) : [];
+            return reply({ lines: (spends.get(payload.p_trip)?.lines ?? []).map(line => {
+              const match = observed.find(entry => entry.product === `${line.label.trim().toLowerCase()}|${line.variant.trim().toLowerCase()}` && entry.unit === line.unit);
+              return match ? { ...line, unit_pence: match.unit_pence, previous_unit_pence: match.previous_unit_pence, previous_on: match.previous_on } : line;
+            }) });
+          }
           const existing = spends.get(payload.p_trip);
           if ((existing?.revision ?? 0) !== payload.p_revision) return reply({ code: 'SL005', message: 'Changed elsewhere' }, 409);
           if (url.pathname.endsWith('/shopping_delete_spend')) {
@@ -548,4 +619,45 @@ test('keeps the shopping list working before the spending database update', asyn
   await page.getByRole('button', { name: /1 of 1 picked up/ }).click();
   await expect(page.getByText('Bought', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add spending' })).toHaveCount(0);
+});
+
+test('reports spending by store and category and shows whether prices went up or down', async ({ context, page }) => {
+  const household = fakeHousehold();
+  const today = londonDay(new Date());
+  household.logged("Sainsbury's", today, 2000, [['Lemons', 130], ['Salmon', 650, 'chilled'], ['Bread', 120, 'other']]);
+  household.logged('M&S', today, 900, [['Lemons', 200]]);
+  household.logged("Sainsbury's", today, 1500, [['Lemons', 140], ['Bread', 110, 'other']]);
+  await household.connect(context);
+  await page.goto(`./${route}`);
+  await page.getByRole('button', { name: 'Spending' }).click();
+  await page.getByRole('button', { name: 'Last 3 months' }).click();
+  await expect(page.locator('#report-total')).toHaveText('£44.00');
+  await expect(page.getByText('3 shops · average £14.67')).toBeVisible();
+  await expect(page.locator('.report-card').nth(1).locator('.bar-label')).toHaveText(["Sainsbury's2 shops", 'M&S1 shop']);
+  await expect(page.getByText('Not itemised')).toBeVisible();
+  const lemons = page.getByRole('button', { name: /^Lemons/ });
+  await expect(lemons).toContainText('£1.40 each');
+  await expect(lemons).toContainText('Up 10p on');
+  await expect(page.getByRole('button', { name: /^Bread/ })).toContainText('Down 10p on');
+  await expect(page.getByRole('button', { name: /^Salmon/ })).toContainText('No comparable purchase');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const output = process.env.SHOPPING_SCREENSHOTS;
+  await lemons.click();
+  await expect(page.getByRole('list', { name: 'Price history for Lemons' }).getByRole('listitem')).toHaveCount(3);
+  if (output) await page.screenshot({ path: join(output, 'shopping-spending-report-phone.png'), fullPage: true, animations: 'disabled' });
+  await page.getByRole('button', { name: 'Trip history' }).click();
+  await page.getByRole('button', { name: /Sainsbury's · £15.00/ }).click();
+  await expect(page.locator('.trip .price').first()).toContainText('£1.40 · Up 10p on');
+  if (output) await page.screenshot({ path: join(output, 'shopping-price-change-history-phone.png'), fullPage: true, animations: 'disabled' });
+});
+
+test('explains that reports need their database update', async ({ context, page }) => {
+  const household = fakeHousehold({ reports: false });
+  household.logged("Sainsbury's", londonDay(new Date()), 2000, [['Lemons', 130]]);
+  await household.connect(context);
+  await page.goto(`./${route}`);
+  await page.getByRole('button', { name: 'Spending' }).click();
+  await expect(page.getByText(/migration 009/)).toBeVisible();
+  await page.getByRole('button', { name: 'Trip history' }).click();
+  await expect(page.locator('.period').first()).toContainText('£20.00');
 });

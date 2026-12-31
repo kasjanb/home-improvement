@@ -158,3 +158,29 @@ dialog.sheet .price-row .money-input { grid-row: 1; grid-column: 2; }
 dialog.sheet .price-row .row-more > summary { grid-row: 1; grid-column: 3; }
 dialog.sheet .price-row [data-remove-extra] { grid-row: 1; grid-column: 4; }
 dialog.sheet .price-row .row-fields { grid-row: 2; }
+.mod-shopping .tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.mod-shopping .tabs button { padding: 6px 6px; font-size: .84rem; gap: 5px; line-height: 1.15; }
+.mod-shopping #report { margin-top: 13px; }
+.mod-shopping .range-chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 0 10px; }
+.mod-shopping .range-chips .chip { flex: 0 0 auto; min-height: 40px; padding: 0 13px; border: 1px solid var(--control-line); border-radius: 20px; background: var(--paper); font-size: .86rem; font-weight: 700; }
+.mod-shopping .range-chips .chip[aria-pressed=true] { background: var(--primary-fill); border-color: var(--primary-fill); color: var(--primary-ink); }
+.mod-shopping .report-card { margin: 0 0 10px; background: var(--paper); border: 1px solid var(--line); border-radius: 16px; padding: 12px; }
+.mod-shopping .report-card > small, .mod-shopping .report-card > span { display: block; color: var(--muted); font-size: .8rem; font-weight: 650; }
+.mod-shopping .report-card > strong { display: block; font-size: 1.8rem; font-variant-numeric: tabular-nums; }
+.mod-shopping .report-card h3 { font-size: .97rem; margin: 0 0 8px; }
+.mod-shopping .bars li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 8px; padding: 5px 0; border: 0; }
+.mod-shopping .bar-label { font-weight: 650; font-size: .88rem; overflow-wrap: anywhere; }
+.mod-shopping .bar-label small { margin-left: 6px; color: var(--muted); font-weight: 500; font-size: .76rem; }
+.mod-shopping .bar-value { font-weight: 750; font-variant-numeric: tabular-nums; font-size: .88rem; }
+.mod-shopping .bar { grid-column: 1 / -1; height: 8px; border-radius: 6px; background: var(--accent); }
+.mod-shopping .products > ul > li { display: block; }
+.mod-shopping .products > ul > li + li { border-top: 1px solid var(--row-rule); }
+.mod-shopping .product { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 0; border: 0; background: none; text-align: left; min-height: 52px; }
+.mod-shopping .product-price { margin-left: auto; text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-variant-numeric: tabular-nums; }
+.mod-shopping .change { font-size: .74rem; font-weight: 700; color: var(--muted); }
+.mod-shopping .change.up { color: var(--red); }
+.mod-shopping .change.down { color: var(--bought); }
+.mod-shopping .price-history { list-style: none; margin: 0 0 6px; padding: 0 0 0 12px; border-left: 3px solid var(--well); }
+.mod-shopping .price-history li { display: flex; align-items: center; padding: 6px 0; font-size: .86rem; }
+.mod-shopping .price-history li small { display: block; color: var(--muted); font-size: .76rem; }
+@media (max-width: 440px) { .mod-shopping .tabs button svg { display: none; } }
