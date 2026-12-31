@@ -87,12 +87,42 @@ jobs:
         with:
           version: 3.8.0
       - name: Link the Supabase project
-        run: supabase link --project-ref "$SUPABASE_PROJECT_REF" --agent no
+        run: |
+          supabase link --project-ref "$SUPABASE_PROJECT_REF" --agent no
+          # link skips the pooler silently when the token can't read it. GitHub runners have no IPv6,
+          # so every database command would then fail.
+          if [[ ! -s supabase/.temp/pooler-url ]]; then
+            echo "::error::supabase link couldn't read the connection pooler settings. Give SUPABASE_ACCESS_TOKEN the permission \"Database pooling config: Read\" (database_pooling_config_read), then rerun."
+            exit 1
+          fi
+          # Helpers for later steps. The CLI prints {"_tag":"Error",...} on stdout when it fails.
+          cat > "$RUNNER_TEMP/cli.sh" <<'BASH'
+          cli_json() {
+            local out
+            if ! out=$(supabase "$@" --agent no --output-format json); then
+              echo "::error::supabase $1 $2 failed: $(jq -r '.error.message? // empty' <<< "$out" 2>/dev/null)" >&2
+              echo "$out" >&2
+              return 1
+            fi
+            printf '%s' "$out"
+          }
+          recorded_count() {
+            local out
+            out=$(cli_json migration list --remote) || return 1
+            if ! jq -e 'type == "object" and ((.migrations // []) | type == "array")' <<< "$out" > /dev/null; then
+              echo "::error::Unexpected output from supabase migration list: $out" >&2
+              return 1
+            fi
+            jq '[(.migrations // [])[] | select((.remote // "") != "")] | length' <<< "$out"
+          }
+          BASH
 
       - name: Baseline migration history (one-off)
         if: env.BASELINE == 'true'
         run: |
-          recorded=$(supabase migration list --remote --agent no --output-format json | jq '[.migrations[] | select(.remote != "")] | length')
+          source "$RUNNER_TEMP/cli.sh"
+          recorded=$(recorded_count)
+          echo "Migration history entries: $recorded"
           if [[ "$recorded" != 0 ]]; then
             echo "::error::The migration history already has $recorded entries, so the baseline has been done. Rerun without the baseline box ticked."
             exit 1
@@ -113,7 +143,21 @@ jobs:
                     and exists (select 1 from pg_proc where pronamespace = 'public'::regnamespace and proname = 'shopping_product_prices'))
           ) as v(version, present) order by 1
           SQL
-          supabase db query --read-only -f "$RUNNER_TEMP/markers.sql" --remote --agent no --output-format json > "$RUNNER_TEMP/markers.json"
+          # Connect through the pooler with the database password. (Plain --remote would send the SQL through
+          # the Management API, which needs the broader "Database: Read" token permission.)
+          pooler=$(< supabase/.temp/pooler-url)
+          if [[ ! "$pooler" =~ ^(postgres(ql)?://)([^:@/]+)(:[^@]*)?@(.+)$ ]]; then
+            echo "::error::Unexpected pooler URL format from supabase link."
+            exit 1
+          fi
+          password=$(jq -rn --arg p "$SUPABASE_DB_PASSWORD" '$p | @uri')
+          echo "::add-mask::$password"
+          db_url="${BASH_REMATCH[1]}${BASH_REMATCH[3]}:${password}@${BASH_REMATCH[5]}"
+          cli_json db query --read-only -f "$RUNNER_TEMP/markers.sql" --remote="$db_url" > "$RUNNER_TEMP/markers.json"
+          if ! jq -e 'type == "array" and length == 9 and all(.[]; (.version | type == "string") and (.present | type == "boolean"))' "$RUNNER_TEMP/markers.json" > /dev/null; then
+            echo "::error::Unexpected output from the baseline check: $(cat "$RUNNER_TEMP/markers.json")"
+            exit 1
+          fi
           jq -r '.[] | "\(.version): \(if .present then "found" else "missing" end)"' "$RUNNER_TEMP/markers.json"
           read -ra versions <<< "$BASELINE_VERSIONS"
           (( ${#versions[@]} )) || { echo "::error::No baseline versions given."; exit 1; }
@@ -128,7 +172,9 @@ jobs:
 
       - name: Refuse to push without a migration history
         run: |
-          recorded=$(supabase migration list --remote --agent no --output-format json | jq '[.migrations[] | select(.remote != "")] | length')
+          source "$RUNNER_TEMP/cli.sh"
+          recorded=$(recorded_count)
+          echo "Migration history entries: $recorded"
           if [[ "$recorded" == 0 ]]; then
             echo "::error::The live database has no migration history yet. Run this workflow once by hand with the baseline box ticked (README → Database migrations)."
             exit 1
