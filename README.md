@@ -74,7 +74,7 @@ Only one run can push at a time, and the workflow never runs for pull requests, 
 
 ### Naming rule
 
-- Name files `NNN_snake_case.sql`, with exactly three digits, for example `013_garden_jobs.sql`. The CLI reads the digits before the first `_` as the version and compares versions as text, so the zero padding matters.
+- Name files `NNN_snake_case.sql`, with exactly three digits, for example `014_garden_jobs.sql`. The CLI reads the digits before the first `_` as the version and compares versions as text, so the zero padding matters.
 - Rebase on `main` just before you push, and take the next free number. The workflow fails if two files share a number, or if a name doesn't match the pattern.
 - Don't use `supabase migration new`: its 14-digit timestamps would sort after every `NNN` file.
 - Never rename, renumber or edit a migration once it's on `main`. Fix things with a new migration.

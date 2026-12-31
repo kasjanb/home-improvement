@@ -31,7 +31,7 @@ Theme, full screen and sign-out are in the Home Hub menu.
 
 Scanning is optional. Everything else works without it. You only need a browser for these steps.
 
-1. **Run the database update.** In Supabase **SQL Editor → New query**, paste and run [013 — Shopping receipts](../../supabase/migrations/013_shopping_receipts.sql) once. It needs 008 and 009 first.
+1. **Check the database update.** [013 — Shopping receipts](../../supabase/migrations/013_shopping_receipts.sql) applies automatically when it's merged to `main`. Make sure its **Actions → Supabase migrations** run is green (see [Database migrations](../../README.md#database-migrations)).
 2. **Create a Gemini API key.** Open [Google AI Studio → API keys](https://aistudio.google.com/api-keys) and sign in with a Google account. Choose **Create API key**, pick or create a project, and copy the key. Don't set up billing; the free tier is enough. On the free tier, Google may use what's sent to improve its products. Keep the key private: never paste it into GitHub, the app or a chat.
 3. **Store the key in Supabase.** In your Supabase project, open **Edge Functions → Secrets**. Add a secret named `GEMINI_API_KEY`, paste the key as its value, and save.
 4. **Deploy the function.**
