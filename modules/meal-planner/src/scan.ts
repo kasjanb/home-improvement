@@ -110,7 +110,7 @@ export function cardScanner(dialog: HTMLDialogElement, picker: HTMLInputElement,
     if (!hooks.online()) return message(status, 'Connect to the internet to read the card.');
     const token = ++run;
     reading = true;
-    message(status, 'Reading the card. This can take up to a minute.');
+    message(status, 'Reading the card. This can take up to two minutes.');
     render();
     try {
       const images = await Promise.all(photos.map(exportPhoto));

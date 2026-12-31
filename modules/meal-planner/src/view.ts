@@ -197,6 +197,11 @@ function makeIngredientField(name: keyof Ingredient, label: string, value: strin
   return field;
 }
 
+function fit(text: HTMLTextAreaElement) {
+  text.style.height = 'auto';
+  if (text.scrollHeight) text.style.height = `${text.scrollHeight + 2}px`;
+}
+
 export function recipeEditor(form: HTMLFormElement, ingredientRows: HTMLElement, stepRows: HTMLElement, addIngredient: HTMLButtonElement, addStep: HTMLButtonElement) {
   const title = form.querySelector<HTMLInputElement>('[name="title"]')!;
   const servings = form.querySelector<HTMLInputElement>('[name="servings"]')!;
@@ -241,6 +246,7 @@ export function recipeEditor(form: HTMLFormElement, ingredientRows: HTMLElement,
     text.maxLength = limits.step;
     text.required = true;
     text.rows = 2;
+    text.oninput = () => fit(text);
     text.value = value;
     description.append(text);
     const update = () => refresh(stepRows, 'step', addStep);
@@ -266,6 +272,10 @@ export function recipeEditor(form: HTMLFormElement, ingredientRows: HTMLElement,
       (recipe?.steps.length ? recipe.steps.slice(0, limits.rows) : ['']).forEach(value => appendStep(value));
       refresh(ingredientRows, 'ingredient', addIngredient);
       refresh(stepRows, 'step', addStep);
+    },
+    /** Grows each step box to show its whole text; call once the editor is visible. */
+    fitSteps() {
+      stepRows.querySelectorAll('textarea').forEach(fit);
     },
     read(): RecipeDetails {
       const ingredients = Array.from(ingredientRows.children, row => {

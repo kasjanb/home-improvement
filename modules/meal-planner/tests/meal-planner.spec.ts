@@ -219,7 +219,7 @@ test('scans a card photo into an unsaved draft that is saved only after review',
   state.scanReply = { status: 200, body: { scans_left: 17, recipe: {
     title: 'Sticky Teriyaki Salmon', servings: null,
     ingredients: [{ name: 'Basmati rice', quantity: '150g', variant: '' }, { name: 'Salmon fillets', quantity: '2', variant: 'skin-on' }],
-    steps: ['Rinse the rice and simmer for 12 min.', 'Glaze the salmon with teriyaki and roast for 10 min.'],
+    steps: ['Rinse the rice\nSimmer it for 12 min with a lid on\nFluff it up with a fork and keep warm', 'Glaze the salmon with teriyaki and roast for 10 min.'],
   } } };
   await dialog.getByRole('button', { name: 'Read card' }).click();
   const editor = page.getByRole('dialog', { name: 'Check scanned recipe' });
@@ -228,6 +228,10 @@ test('scans a card photo into an unsaved draft that is saved only after review',
   await expect(editor.getByLabel('Servings')).toHaveValue('2');
   await expect(editor.getByLabel('Ingredient name')).toHaveCount(2);
   await expect(editor.getByLabel('Instructions').nth(1)).toHaveValue('Glaze the salmon with teriyaki and roast for 10 min.');
+  // Multi-line steps show in full rather than scrolling inside a two-line box.
+  const firstStep = editor.getByLabel('Instructions').first();
+  await expect(firstStep).toHaveValue(/Rinse the rice\nSimmer/);
+  expect(await firstStep.evaluate(box => box.scrollHeight - box.clientHeight)).toBeLessThanOrEqual(2);
   expect(state.scans).toHaveLength(2);
   for (const sent of state.scans) {
     expect(sent.kind).toBe('recipe_card');

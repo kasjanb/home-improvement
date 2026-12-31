@@ -195,6 +195,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     message(el('edit-note'), scanned ? 'Read from your photos and not saved yet. Check each line against the card, then save.' : '');
     message(el('edit-error'), '');
     editor.showModal();
+    draft.fitSteps();
   }
 
   async function mutate(errorKey: string, work: () => Promise<void>) {

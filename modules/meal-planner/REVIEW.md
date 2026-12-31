@@ -7,9 +7,15 @@
 - Tick a few ingredients and check the active shopping list for quantities, variants, suggested aisles and skipped duplicates.
 - Check dark mode, the quick-switch menu, offline messaging and delete confirmation.
 
-## Card scanning: check with real Gousto cards
+## Card scanning: checked with real Gousto cards
 
-Built and tested only with synthetic cards and a stubbed Gemini API so far. Scan at least two real printed cards (front and back) and compare the draft with each card: title, servings, every ingredient amount, and step order and wording. Note any recurring misreads here so the prompt can be tuned.
+Checked on 31 Dec 2026 with two real cards, both read on the live app:
+
+- **Chicken Schnitzel Burger** (older layout, "Ingredients for 2 [Double for 4 people]"): title, servings, all 12 ingredients with amounts, the "You need" basics and all 8 steps matched the card. Allergen codes such as A1 and A10 were dropped.
+- **Spiced Scotch Egg** (newer layout, x2/x3/x4 table): all 10 x2 amounts, the basics and all 8 steps matched. Fixed afterwards: baking paper (equipment) was listed as an ingredient, and the first two reads timed out. Card reads now use Gemini's low thinking level with a longer timeout.
+- Step boxes now grow to show each multi-line step in full.
+
+Still to check: scan a newer-layout card again to confirm it reads first time without timing out.
 
 ## Ideas and deferred features
 

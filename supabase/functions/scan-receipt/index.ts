@@ -63,6 +63,8 @@ const MAX_BODY_CHARS = MAX_IMAGES * MAX_IMAGE_CHARS + 10_000;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const DEFAULT_ORIGINS = ['https://kasjanb.github.io', 'http://localhost:5173', 'http://localhost:4173'];
 const TIMEOUT_MS = 60_000;
+/** Cards hold more text than receipts; stays under Supabase's 150 s function limit. */
+const CARD_TIMEOUT_MS = 110_000;
 
 const PROMPT = `You read photos of one UK supermarket till receipt (usually Sainsbury's or M&S) and return its contents as JSON.
 Several photos are parts of the same long receipt, top to bottom, and may overlap: list each printed line once.
@@ -96,6 +98,8 @@ Rules:
   - Otherwise use the smallest portion size printed, or null if none is printed.
 - ingredients: every ingredient in printed order. Then add each item from the "You need" line (e.g. salt, pepper,
   olive oil, flour) as its own ingredient with an empty quantity, ignoring "(or dietary alternatives)".
+  Equipment is not an ingredient: on newer cards everything after the "|" on the "You need" line (e.g. baking paper,
+  oven-proof dish) is equipment, and older cards list it under "Special equipment". Leave equipment out.
   - quantity is the printed amount with its unit, moved out of the name, e.g. "2", "120g", "15ml", "1tsp",
     "2 x 150g", "0.5tbsp & 1tbsp"; or "" if none.
   - name is the ingredient without the amount and without allergen codes such as A1, A7 or "A10, A12",
@@ -327,7 +331,10 @@ async function askGemini(images: { mime_type: string; data: string }[], env: Env
   const retry = card ? 'Try again, or type the recipe.' : 'Try again, or type the total.';
   const model = (env.GEMINI_MODEL || DEFAULT_MODEL).trim();
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), card ? CARD_TIMEOUT_MS : TIMEOUT_MS);
+  // Copying printed text needs little reasoning, so cards ask the default model to think less and answer sooner.
+  // Other models may not accept this setting, so it applies only to the default.
+  const thinking = card && model === DEFAULT_MODEL ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {};
   let response: Response;
   try {
     response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
@@ -336,7 +343,9 @@ async function askGemini(images: { mime_type: string; data: string }[], env: Env
       headers: { 'x-goog-api-key': env.GEMINI_API_KEY!, 'content-type': 'application/json' },
       body: JSON.stringify({
         contents: [{ role: 'user', parts: [{ text: card ? CARD_PROMPT : PROMPT }, ...images.map(image => ({ inline_data: image }))] }],
-        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseJsonSchema: card ? CARD_SCHEMA : RECEIPT_SCHEMA },
+        generationConfig: {
+          temperature: 0, responseMimeType: 'application/json', responseJsonSchema: card ? CARD_SCHEMA : RECEIPT_SCHEMA, ...thinking,
+        },
       }),
     });
   } catch {

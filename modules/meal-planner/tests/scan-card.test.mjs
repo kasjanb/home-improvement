@@ -55,6 +55,7 @@ test('reads a recipe card with only the photos and card instructions sent to Gem
   assert.match(sent.contents[0].parts[0].text, /recipe card/);
   assert.deepEqual(sent.contents[0].parts.slice(1), [{ inline_data: photo }, { inline_data: photo }]);
   assert.ok(sent.generationConfig.responseJsonSchema.properties.steps);
+  assert.deepEqual(sent.generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
   for (const secret of [jwt, 'cook@example.com', '00000000-0000-4000-8000-000000000001', 'sb_publishable']) {
     assert.equal(calls[1].init.body.includes(secret), false, `${secret} must not be sent to Gemini`);
   }
