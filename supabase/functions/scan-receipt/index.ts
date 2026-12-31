@@ -4,7 +4,7 @@
 // Deploy as the Supabase Edge Function `scan-receipt`. The Gemini key lives only in the
 // function secret GEMINI_API_KEY. Only the images and fixed instructions are sent to
 // Google: no name, email, user ID or household details. Images and scanned text are never
-// stored or logged. Both kinds share each member's daily scan allowance.
+// stored or logged. Each member gets 20 receipt scans and, separately, 50 card scans a day.
 // Self-contained so it can be pasted into the Supabase dashboard editor.
 
 export interface Env {
@@ -15,6 +15,9 @@ export interface Env {
   SUPABASE_ANON_KEY?: string;
   /** Named publishable keys as JSON, provided by newer Supabase projects. */
   SUPABASE_PUBLISHABLE_KEYS?: string;
+  /** Server-only keys Supabase provides to Edge Functions; used only to refund a failed scan. */
+  SUPABASE_SECRET_KEYS?: string;
+  SUPABASE_SERVICE_ROLE_KEY?: string;
   /** Optional comma-separated list of web origins allowed to call the function. */
   ALLOWED_ORIGINS?: string;
 }
@@ -184,10 +187,13 @@ type Fetch = typeof fetch;
 class Failure extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message: string) {
+  /** True when Gemini timed out or failed on its side, so the scan shouldn't count. */
+  refund: boolean;
+  constructor(status: number, code: string, message: string, refund = false) {
     super(message);
     this.status = status;
     this.code = code;
+    this.refund = refund;
   }
 }
 
@@ -292,13 +298,22 @@ function readImages(body: unknown) {
   });
 }
 
-function publishableKey(env: Env) {
+function namedKey(json: string | undefined) {
   try {
-    const keys = JSON.parse(env.SUPABASE_PUBLISHABLE_KEYS ?? '{}') as Record<string, string>;
+    const keys = JSON.parse(json ?? '{}') as Record<string, string>;
     return keys.default ?? Object.values(keys)[0];
   } catch {
     return undefined;
   }
+}
+
+const publishableKey = (env: Env) => namedKey(env.SUPABASE_PUBLISHABLE_KEYS);
+
+interface Reservation {
+  left: number;
+  user: string;
+  day: string;
+  kind: ScanKind;
 }
 
 /** Uses one of today's scans with the caller's own session; this also proves household membership. */
@@ -306,20 +321,24 @@ async function useAllowance(request: Request, env: Env, fetcher: Fetch, kind: Sc
   const card = kind === 'recipe_card';
   const key = request.headers.get('apikey') || env.SUPABASE_ANON_KEY || publishableKey(env);
   if (!env.SUPABASE_URL || !key) throw new Failure(503, 'not_configured', card ? 'Card scanning isn’t set up yet.' : 'Receipt scanning isn’t set up yet.');
-  const response = await fetcher(`${env.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/shopping_scan_allowance`, {
+  const response = await fetcher(`${env.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/shopping_scan_reserve`, {
     method: 'POST',
     headers: { authorization: request.headers.get('authorization')!, apikey: key, 'content-type': 'application/json' },
-    body: '{}',
+    body: JSON.stringify({ p_kind: kind }),
   });
-  const result = await response.json().catch(() => null) as { code?: string; message?: string } | number | null;
-  if (response.ok && typeof result === 'number') return result;
+  const result = await response.json().catch(() => null) as
+    { code?: string; message?: string; left?: unknown; user?: unknown; day?: unknown } | null;
+  if (response.ok && result && typeof result.left === 'number' && typeof result.user === 'string' && typeof result.day === 'string') {
+    return { left: result.left, user: result.user, day: result.day, kind } satisfies Reservation;
+  }
   const problem = result && typeof result === 'object' ? result : {};
   if (problem.code === 'SL008') {
-    throw new Failure(429, 'daily_limit', card ? 'Today’s scans are used up. Type the recipe instead, or scan again tomorrow.'
-      : problem.message || 'Today’s receipt scans are used up.');
+    throw new Failure(429, 'daily_limit', card ? 'Today’s 50 card scans are used up. Type the recipe instead, or scan again tomorrow.'
+      : 'Today’s 20 receipt scans are used up. Type the prices instead, or scan again tomorrow.');
   }
   if (problem.code === 'PGRST202' || problem.code === '42883') {
-    throw new Failure(503, 'migration_missing', 'Receipt scanning needs the receipt database update (migration 013).');
+    throw new Failure(503, 'migration_missing', card ? 'Card scanning needs its database update (migration 016).'
+      : 'Receipt scanning needs its database update (migration 016).');
   }
   if (response.status === 401 || problem.code === 'PGRST301' || problem.code === 'PGRST303') {
     throw new Failure(401, 'signed_out', card ? 'Sign in again to scan cards.' : 'Sign in again to scan receipts.');
@@ -328,6 +347,25 @@ async function useAllowance(request: Request, env: Env, fetcher: Fetch, kind: Sc
     throw new Failure(403, 'not_member', card ? 'Only approved household members can scan cards.' : 'Only approved household members can scan receipts.');
   }
   throw new Failure(502, 'backend_error', 'Couldn’t check your scan allowance. Try again.');
+}
+
+/** Gives back a scan Gemini couldn't read, using the server-only key, so the member can't refund scans themselves. */
+async function refundScan(env: Env, fetcher: Fetch, reservation: Reservation) {
+  const key = namedKey(env.SUPABASE_SECRET_KEYS) || env.SUPABASE_SERVICE_ROLE_KEY;
+  if (!env.SUPABASE_URL || !key) {
+    console.error('scan-receipt: no service key, so a failed scan was not refunded');
+    return;
+  }
+  try {
+    const response = await fetcher(`${env.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/shopping_scan_refund`, {
+      method: 'POST',
+      headers: { apikey: key, ...(key.startsWith('eyJ') ? { authorization: `Bearer ${key}` } : {}), 'content-type': 'application/json' },
+      body: JSON.stringify({ p_user: reservation.user, p_day: reservation.day, p_kind: reservation.kind }),
+    });
+    if (!response.ok) console.error(`scan-receipt: refund returned ${response.status}`);
+  } catch {
+    console.error('scan-receipt: refund failed');
+  }
 }
 
 async function askGemini(images: { mime_type: string; data: string }[], env: Env, fetcher: Fetch, kind: ScanKind = 'receipt') {
@@ -361,16 +399,17 @@ async function askGemini(images: { mime_type: string; data: string }[], env: Env
         body: request,
       });
     } catch {
-      throw new Failure(504, 'scan_timeout', `Reading the ${what} took too long. ${retry}`);
+      throw new Failure(504, 'scan_timeout', `Reading the ${what} took too long. ${retry}`, true);
     } finally {
       clearTimeout(timer);
     }
-    if (response.status === 429) throw new Failure(429, 'provider_busy', `The ${what} reader is busy. Wait a minute and try again.`);
+    if (response.status === 429) throw new Failure(429, 'provider_busy', `The ${what} reader is busy. Wait a minute and try again.`, true);
     if (!response.ok) {
       // Status only: the provider's error body could echo request content.
       console.error(`scan-receipt: Gemini returned ${response.status}`);
       if (response.status >= 500 && canRetry) continue;
-      throw new Failure(502, 'scan_failed', `Couldn’t read the ${what}. ${retry}`);
+      // Gemini's own faults don't count; a request it rejects (4xx) still does, so bad photos can't buy unlimited reads.
+      throw new Failure(502, 'scan_failed', `Couldn’t read the ${what}. ${retry}`, response.status >= 500);
     }
     const body = await response.json().catch(() => null) as
       { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
@@ -382,7 +421,7 @@ async function askGemini(images: { mime_type: string; data: string }[], env: Env
       console.error('scan-receipt: Gemini answer was not JSON');
       if (canRetry) continue;
       throw new Failure(502, 'scan_failed', card ? 'Couldn’t read the card. Try a clearer photo, or type the recipe.'
-        : 'Couldn’t read the receipt. Try a clearer photo, or type the total.');
+        : 'Couldn’t read the receipt. Try a clearer photo, or type the total.', true);
     }
   }
   if (!card) return cleanReceipt(parsed);
@@ -418,8 +457,15 @@ export async function handleRequest(request: Request, env: Env, fetcher: Fetch =
     }
     const kind = readKind(body);
     const images = readImages(body);
-    const scansLeft = await useAllowance(request, env, fetcher, kind);
-    const result = await askGemini(images, env, fetcher, kind);
+    const reservation = await useAllowance(request, env, fetcher, kind);
+    let result: Receipt | RecipeCard;
+    try {
+      result = await askGemini(images, env, fetcher, kind);
+    } catch (error) {
+      if (error instanceof Failure && error.refund) await refundScan(env, fetcher, reservation);
+      throw error;
+    }
+    const scansLeft = reservation.left;
     return reply(200, kind === 'recipe_card' ? { recipe: result, scans_left: scansLeft } : { receipt: result, scans_left: scansLeft });
   } catch (error) {
     if (error instanceof Failure) return reply(error.status, { error: error.code, message: error.message });

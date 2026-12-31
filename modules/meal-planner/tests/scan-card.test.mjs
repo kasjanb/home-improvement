@@ -6,11 +6,12 @@ const env = { GEMINI_API_KEY: 'test-gemini-key', SUPABASE_URL: 'https://project.
 const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJlbWFpbCI6ImNvb2tAZXhhbXBsZS5jb20ifQ.sig';
 const photo = { mime_type: 'image/jpeg', data: Buffer.from('synthetic recipe card').toString('base64') };
 
-function stub(answer, allowance = { status: 200, body: 18 }) {
+function stub(answer, allowance = { status: 200, body: { left: 18, user: '00000000-0000-4000-8000-000000000001', day: '2026-12-31' } }) {
   const calls = [];
   const fetcher = async (url, init) => {
     calls.push({ url: String(url), init });
-    const reply = String(url).includes('/rest/v1/rpc/shopping_scan_allowance') ? allowance
+    const reply = String(url).includes('/rest/v1/rpc/shopping_scan_reserve') ? allowance
+      : String(url).includes('/rest/v1/rpc/shopping_scan_refund') ? { status: 200, body: true }
       : { status: 200, body: { candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] } };
     return new Response(JSON.stringify(reply.body), { status: reply.status });
   };
@@ -50,7 +51,8 @@ test('reads a recipe card with only the photos and card instructions sent to Gem
     steps: ['Heat the oven to 220°C.', 'Roast for 25 min.', '2 onions go in the pan.'],
   });
 
-  assert.equal(calls[0].url, 'https://project.supabase.co/rest/v1/rpc/shopping_scan_allowance');
+  assert.equal(calls[0].url, 'https://project.supabase.co/rest/v1/rpc/shopping_scan_reserve');
+  assert.deepEqual(JSON.parse(calls[0].init.body), { p_kind: 'recipe_card' });
   const sent = JSON.parse(calls[1].init.body);
   assert.match(sent.contents[0].parts[0].text, /recipe card/);
   assert.deepEqual(sent.contents[0].parts.slice(1), [{ inline_data: photo }, { inline_data: photo }]);
@@ -99,6 +101,23 @@ test('rejects unknown kinds, empty results and over-limit scans with card wordin
   const limited = stub({}, { status: 400, body: { code: 'SL008', message: 'Today’s receipt scans are used up.' } });
   const response = await handleRequest(scan({ kind: 'recipe_card', images: [photo] }), env, limited.fetcher);
   assert.equal(response.status, 429);
-  assert.match((await response.json()).message, /Type the recipe/);
+  assert.match((await response.json()).message, /50 card scans are used up\. Type the recipe/);
   assert.equal(limited.calls.length, 1, 'Gemini must not be called');
+});
+
+test('refunds a card scan when Gemini times out, but not when the card simply had no recipe', async () => {
+  const server = { ...env, SUPABASE_SECRET_KEYS: JSON.stringify({ default: 'sb_secret_server_only' }) };
+  const timeout = stub({});
+  const late = await handleRequest(scan({ kind: 'recipe_card', images: [photo] }), server, async (url, init) => {
+    if (String(url).includes('/rest/v1/')) return timeout.fetcher(url, init);
+    throw new DOMException('aborted', 'AbortError');
+  });
+  assert.equal((await late.json()).error, 'scan_timeout');
+  const refunds = timeout.calls.filter(call => call.url.endsWith('/rest/v1/rpc/shopping_scan_refund'));
+  assert.deepEqual(refunds.map(call => JSON.parse(call.init.body)),
+    [{ p_user: '00000000-0000-4000-8000-000000000001', p_day: '2026-12-31', p_kind: 'recipe_card' }]);
+
+  const empty = stub({ title: '', servings: null, ingredients: [], steps: [] });
+  await handleRequest(scan({ kind: 'recipe_card', images: [photo] }), server, empty.fetcher);
+  assert.equal(empty.calls.some(call => call.url.endsWith('shopping_scan_refund')), false);
 });

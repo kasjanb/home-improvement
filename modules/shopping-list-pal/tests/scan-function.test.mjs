@@ -27,11 +27,12 @@ const synthetic = {
   card_last_digits: '1234',
 };
 
-function stub({ allowance = { status: 200, body: 19 }, gemini = { status: 200, body: geminiReply(synthetic) } } = {}) {
+function stub({ allowance = { status: 200, body: { left: 19, user: '00000000-0000-4000-8000-000000000001', day: '2026-12-31' } }, gemini = { status: 200, body: geminiReply(synthetic) } } = {}) {
   const calls = [];
   const fetcher = async (url, init) => {
     calls.push({ url: String(url), init });
-    const answer = String(url).includes('/rest/v1/rpc/shopping_scan_allowance') ? allowance : gemini;
+    const answer = String(url).includes('/rest/v1/rpc/shopping_scan_reserve') ? allowance
+      : String(url).includes('/rest/v1/rpc/shopping_scan_refund') ? { status: 200, body: true } : gemini;
     return new Response(typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body), { status: answer.status });
   };
   return { calls, fetcher };
@@ -70,7 +71,7 @@ test('reads a receipt with only the photos sent to Gemini and returns cleaned li
 
   // The allowance check uses the shopper's own session; Gemini gets the key, prompt and photos only.
   assert.equal(calls.length, 2);
-  assert.equal(calls[0].url, 'https://project.supabase.co/rest/v1/rpc/shopping_scan_allowance');
+  assert.equal(calls[0].url, 'https://project.supabase.co/rest/v1/rpc/shopping_scan_reserve');
   assert.equal(calls[0].init.headers.authorization, `Bearer ${jwt}`);
   assert.equal(calls[0].init.headers.apikey, 'sb_publishable_from_app');
   assert.equal(calls[1].url, 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent');
@@ -110,31 +111,54 @@ test('refuses before calling Gemini when signed out, not configured, not a membe
   assert.equal(preflight.headers.get('access-control-allow-origin'), 'https://kasjanb.github.io');
 });
 
-test('reports Gemini failures without logging receipt content', async () => {
+test('refunds scans Gemini failed to read, with the server key only, and logs no receipt content', async () => {
   const logged = [];
   const original = console.error;
   console.error = (...args) => logged.push(args.join(' '));
+  const server = { ...env, SUPABASE_SECRET_KEYS: JSON.stringify({ default: 'sb_secret_server_only' }) };
+  const refundCalls = calls => calls.filter(call => call.url.endsWith('/rest/v1/rpc/shopping_scan_refund'));
   try {
-    for (const [gemini, status, code] of [
-      [{ status: 500, body: { error: { message: 'JS ORG SEMI SKMD MILK 2PT failed' } } }, 502, 'scan_failed'],
-      [{ status: 429, body: { error: { message: 'quota' } } }, 429, 'provider_busy'],
-      [{ status: 200, body: { candidates: [{ content: { parts: [{ text: 'not json' }] } }] } }, 502, 'scan_failed'],
-      [{ status: 200, body: 'garbage' }, 502, 'scan_failed'],
+    for (const [gemini, status, code, refunded] of [
+      [{ status: 500, body: { error: { message: 'JS ORG SEMI SKMD MILK 2PT failed' } } }, 502, 'scan_failed', true],
+      [{ status: 429, body: { error: { message: 'quota' } } }, 429, 'provider_busy', true],
+      [{ status: 200, body: { candidates: [{ content: { parts: [{ text: 'not json' }] } }] } }, 502, 'scan_failed', true],
+      [{ status: 200, body: 'garbage' }, 502, 'scan_failed', true],
+      // A photo Gemini rejects still counts, so bad uploads can't buy unlimited reads.
+      [{ status: 400, body: { error: { message: 'invalid image' } } }, 502, 'scan_failed', false],
     ]) {
-      const { fetcher } = stub({ gemini });
-      const response = await handleRequest(scan({ images: [photo] }), { ...env, GEMINI_MODEL: 'gemini-helium' }, fetcher);
+      const { calls, fetcher } = stub({ gemini });
+      const response = await handleRequest(scan({ images: [photo] }), { ...server, GEMINI_MODEL: 'gemini-helium' }, fetcher);
       assert.equal(response.status, status);
       assert.equal((await response.json()).error, code);
+      const refunds = refundCalls(calls);
+      assert.equal(refunds.length, refunded ? 1 : 0, `${gemini.status} refund`);
+      if (refunded) {
+        assert.deepEqual(JSON.parse(refunds[0].init.body), { p_user: '00000000-0000-4000-8000-000000000001', p_day: '2026-12-31', p_kind: 'receipt' });
+        assert.deepEqual(refunds[0].init.headers, { apikey: 'sb_secret_server_only', 'content-type': 'application/json' });
+      }
+      for (const call of calls.filter(call => !call.url.endsWith('shopping_scan_refund'))) {
+        assert.equal(JSON.stringify(call.init.headers).includes('sb_secret'), false, 'the server key stays out of other requests');
+      }
     }
-    const timeout = await handleRequest(scan({ images: [photo] }), env, async url => {
-      if (String(url).includes('/rest/v1/')) return new Response('3');
+
+    const timeout = stub();
+    const late = await handleRequest(scan({ images: [photo] }), { ...env, SUPABASE_SERVICE_ROLE_KEY: 'eyJservice.role.jwt' }, async (url, init) => {
+      if (String(url).includes('/rest/v1/')) return timeout.fetcher(url, init);
       throw new DOMException('aborted', 'AbortError');
     });
-    assert.equal((await timeout.json()).error, 'scan_timeout');
-    // 500 and unreadable answers are retried once before giving up.
+    assert.equal((await late.json()).error, 'scan_timeout');
+    const [refund] = refundCalls(timeout.calls);
+    assert.equal(refund.init.headers.authorization, 'Bearer eyJservice.role.jwt');
+
+    const succeeded = stub();
+    assert.equal((await handleRequest(scan({ images: [photo] }), server, succeeded.fetcher)).status, 200);
+    assert.equal(refundCalls(succeeded.calls).length, 0, 'a successful read counts');
+
+    // 500 and unreadable answers are retried once before giving up and refunding; a rejected photo isn't retried.
     assert.deepEqual(logged, ['scan-receipt: Gemini returned 500', 'scan-receipt: Gemini returned 500',
       'scan-receipt: Gemini answer was not JSON', 'scan-receipt: Gemini answer was not JSON',
-      'scan-receipt: Gemini answer was not JSON', 'scan-receipt: Gemini answer was not JSON']);
+      'scan-receipt: Gemini answer was not JSON', 'scan-receipt: Gemini answer was not JSON',
+      'scan-receipt: Gemini returned 400']);
   } finally {
     console.error = original;
   }
@@ -147,7 +171,7 @@ test('retries once quietly when Gemini is briefly overloaded, and reads receipts
   console.error = () => {};
   try {
     const response = await handleRequest(scan({ images: [photo] }), env, async (url, init) => {
-      if (String(url).includes('/rest/v1/')) return new Response('7');
+      if (String(url).includes('/rest/v1/')) return new Response(JSON.stringify({ left: 7, user: '00000000-0000-4000-8000-000000000001', day: '2026-12-31' }));
       sent.push(JSON.parse(init.body));
       const reply = replies.shift() ?? { status: 200, body: geminiReply({ store: 'M&S', date: '2026-12-30', total_pence: 1234, items: [], adjustments: [] }) };
       return new Response(JSON.stringify(reply.body), { status: reply.status });

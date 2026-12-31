@@ -212,9 +212,9 @@ test('scans a card photo into an unsaved draft that is saved only after review',
   const dir = process.env.MEAL_SCREENSHOTS;
   if (dir) await page.screenshot({ path: join(dir, 'meal-planner-scan-phone.png'), animations: 'disabled' });
 
-  state.scanReply = { status: 429, body: { error: 'daily_limit', message: 'Today’s scans are used up. Type the recipe instead, or scan again tomorrow.' } };
+  state.scanReply = { status: 429, body: { error: 'daily_limit', message: 'Today’s 50 card scans are used up. Type the recipe instead, or scan again tomorrow.' } };
   await dialog.getByRole('button', { name: 'Read card' }).click();
-  await expect(dialog.getByRole('status')).toContainText('Today’s scans are used up');
+  await expect(dialog.getByRole('status')).toContainText('Today’s 50 card scans are used up');
 
   state.scanReply = { status: 200, body: { scans_left: 17, recipe: {
     title: 'Sticky Teriyaki Salmon', servings: null,

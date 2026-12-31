@@ -35,7 +35,7 @@ Spending tracking uses these defaults until the household confirms or changes th
 
 ### Receipt scanning (Phase 3): check with real receipts
 
-Scanning is built and tested only with synthetic receipts. It reads photos with the Google Gemini API free tier through the `scan-receipt` Supabase Edge Function. Only the photos are sent: hidden photo details such as location are removed, and any areas you cover are blacked out first. No name, email or account details are sent. The household accepted that Google's free tier may use the photos to improve its products. Photos aren't stored and receipt text isn't logged. Each member can scan 20 receipts a day.
+Scanning is built and tested only with synthetic receipts. It reads photos with the Google Gemini API free tier through the `scan-receipt` Supabase Edge Function. Only the photos are sent: hidden photo details such as location are removed, and any areas you cover are blacked out first. No name, email or account details are sent. The household accepted that Google's free tier may use the photos to improve its products. Photos aren't stored and receipt text isn't logged. Each member can scan 20 receipts a day; Meal Planner's card scans have a separate 50-a-day allowance. A scan the reader times out on or fails to read is given back.
 
 Before relying on it, try it on 5–10 real Sainsbury's and M&S receipts and check:
 
