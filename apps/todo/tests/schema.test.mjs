@@ -18,9 +18,11 @@ test('household and private tasks: visibility, crossing off, archiving, moving a
       grant usage on schema auth to authenticated;
       create publication supabase_realtime;
     `);
-    for (const file of ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql', '004_todo.sql']) {
+    for (const file of ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql']) {
       await db.exec(await readFile(new URL(`../../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
     }
+    // Draft until integration; then it moves to supabase/migrations/004_todo.sql.
+    await db.exec(await readFile(new URL('../supabase/004_todo.sql', import.meta.url), 'utf8'));
     await db.query(`insert into auth.users values ($1, '{"full_name": "Alice Example"}'), ($2, '{"name": "Bob"}'), ($3, '{}')`, [alice, bob, outsider]);
     await db.query('insert into public.household_members values ($1), ($2)', [alice, bob]);
     const as = async id => {

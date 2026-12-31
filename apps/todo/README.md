@@ -26,14 +26,25 @@ Ideas and things to review are kept in [the To Do review list](REVIEW.md).
 
 To Do uses the same Supabase project, Google sign-in and approved people as Shopping List Pal. Approvals live in `public.household_members` (see [the repository README](../../README.md#shared-household-approvals)).
 
-1. In Supabase, open **SQL Editor → New query**. Paste the whole of [004 — To Do](../../supabase/migrations/004_todo.sql) and click **Run** once. Migration 003 must already be applied.
+Do these steps only after the integration below has landed on main.
+
+1. In Supabase, open **SQL Editor → New query**. Paste the whole of `supabase/migrations/004_todo.sql` and click **Run** once. Until integration, the draft is at [supabase/004_todo.sql](supabase/004_todo.sql). Migration 003 must already be applied.
 2. In **Authentication → URL Configuration → Redirect URLs**, add `https://kasjanb.github.io/home-improvement/todo/` exactly, including the trailing slash. For local sign-in, also add `http://localhost:5173/` if it isn't there already.
 
 Names next to crossed-off tasks come from each person's Google profile.
 
+## Integration checklist
+
+To Do is kept inside `apps/todo/` until the repository reorganization is confirmed on main. To plug it in:
+
+1. Move `apps/todo/supabase/004_todo.sql` to `supabase/migrations/004_todo.sql` and remove its draft header. In `tests/schema.test.mjs`, load it with the other migrations.
+2. Add a To Do link to `pages/index.html` and a row to the apps table in the root `README.md`, with the [review list](REVIEW.md).
+3. From the repository root, run `npm install` so `package-lock.json` includes the `apps/todo` workspace.
+4. Run `npm run test:db --workspaces --if-present`, `npm test --workspaces --if-present` and `npm run build:pages`.
+
 ## Develop locally
 
-Use Node.js 22 or later. From the repository root, run `npm ci`. Then, in `apps/todo/`, copy `.env.example` to `.env.local`, fill in the public Supabase URL and publishable key, and run `npm run dev`.
+Use Node.js 22 or later. From the repository root, run `npm install` (use `npm ci` after integration, once the lockfile lists this app). Then, in `apps/todo/`, copy `.env.example` to `.env.local`, fill in the public Supabase URL and publishable key, and run `npm run dev`.
 
 - `npm run build` creates the production bundle.
 - `npm run test:db` applies every migration to an in-memory Postgres and checks the access rules and task functions.

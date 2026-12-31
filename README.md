@@ -5,7 +5,6 @@ Small apps for everyday household chores, published together at [Home Improvemen
 | App | About | Review list |
 |---|---|---|
 | [Shopping List Pal](apps/shopping-list-pal/README.md) | A shared supermarket checklist | [Shopping List Pal review](apps/shopping-list-pal/REVIEW.md) |
-| [To Do](apps/todo/README.md) | Household and personal to-do lists with due dates and history | [To Do review](apps/todo/REVIEW.md) |
 
 ## Repository layout
 

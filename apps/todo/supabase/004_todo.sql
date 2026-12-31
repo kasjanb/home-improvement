@@ -1,3 +1,7 @@
+-- DRAFT for the To Do app. Don't run it yet.
+-- At integration it moves to supabase/migrations/004_todo.sql, after 003_shared_household_members.sql.
+-- Then run it once in the Supabase SQL Editor.
+
 begin;
 
 -- owner_id null = the shared household list; otherwise that person's private list.
