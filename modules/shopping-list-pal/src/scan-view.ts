@@ -26,7 +26,7 @@ export function renderCapture(form: HTMLElement, photos: number, reading: boolea
       email or account details are sent. Google Gemini’s free tier may use them to improve Google’s products.
       Home Hub doesn’t store the photos; only the prices you confirm are saved.</p></details>
     <p id="scan-error" class="notice" role="alert" ${error ? '' : 'hidden'}>${esc(error)}</p>
-    <p class="hint" role="status">${reading ? 'Reading the receipt. This can take up to a minute…' : ''}</p>
+    <p class="hint" role="status">${reading ? 'Reading the receipt. This can take up to two minutes…' : ''}</p>
     <div class="dialog-actions">
       <button type="button" id="scan-cancel" class="secondary">Type it instead</button>
       <button type="button" id="scan-read" class="primary" ${reading || !photos ? 'disabled' : ''}>${reading ? 'Reading…' : 'Read receipt'}</button>
@@ -44,6 +44,18 @@ export interface ReviewView {
   paid: number | null;
   replaces: number;
   scansLeft: number | null;
+  /** False when no usable date was read and the default date was filled in. */
+  dateRead: boolean;
+}
+
+/** Explains a receipt date worth double-checking, since it decides which week and month the shop counts in. */
+export function dateNote(date: string, maxDate: string, dateRead: boolean) {
+  if (!date) return '';
+  const days = Math.round((Date.parse(`${maxDate}T12:00:00Z`) - Date.parse(`${date}T12:00:00Z`)) / 86_400_000);
+  const shown = new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' });
+  if (!dateRead) return 'No date could be read, so the usual date is filled in. Check it matches the receipt.';
+  if (days > 14) return `Dated ${shown}, more than two weeks ago, so it won’t count in this week’s totals${days > 31 ? ' or this month’s' : ''}. Check it matches the receipt.`;
+  return '';
 }
 
 const badges = { high: ['matched', 'Matched'], medium: ['warn', 'Check'], low: ['unmatched', 'Not matched'] } as const;
@@ -125,6 +137,7 @@ export function renderReview(form: HTMLElement, view: ReviewView) {
       <label class="paid">Total paid<span class="money-input"><span aria-hidden="true">£</span><input id="scan-paid" data-money inputmode="decimal"
         autocomplete="off" placeholder="0.00" aria-label="Total paid" value="${esc(penceInput(view.paid))}"></span></label>
     </div>
+    <p id="scan-date-note" class="replace-note" role="status"${dateNote(view.date, view.maxDate, view.dateRead) ? '' : ' hidden'}>${esc(dateNote(view.date, view.maxDate, view.dateRead))}</p>
     ${view.replaces ? `<p class="replace-note">This trip already has ${view.replaces} item ${view.replaces === 1 ? 'price' : 'prices'}. Saving the receipt replaces ${view.replaces === 1 ? 'it' : 'them'}.</p>` : ''}
     <p id="scan-totals" class="reconcile" role="status"></p>
     ${view.rows.some(row => !row.choice && row.confidence === 'low') ? `<button type="button" id="scan-extras" class="quiet">${icon('plus', 16)} Add all unmatched lines as new items</button>` : ''}

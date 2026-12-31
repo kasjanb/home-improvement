@@ -41,6 +41,18 @@ export function backend(db: SupabaseClient) {
       const { error, status } = await db.rpc('shopping_remove_item', { p_trip: trip, p_item: item });
       assertSuccess(error, status);
     },
+    /** Fixes an item on a finished trip (migration 015). */
+    async editPast(trip: string, item: string, details: ItemDetails, checked: boolean) {
+      const { error, status } = await db.rpc('shopping_edit_past_item', {
+        p_trip: trip, p_item: item, p_name: details.name, p_quantity: details.quantity,
+        p_variant: details.variant, p_category: details.category, p_checked: checked,
+      });
+      assertSuccess(error, status);
+    },
+    async removePast(trip: string, item: string) {
+      const { error, status } = await db.rpc('shopping_remove_past_item', { p_trip: trip, p_item: item });
+      assertSuccess(error, status);
+    },
     async finish(trip: string, confirmed: boolean, carryOver = false) {
       // A blank finish keeps using the original two-argument function, so it works before migration 014 runs.
       const { error, status } = await db.rpc('shopping_finish', carryOver

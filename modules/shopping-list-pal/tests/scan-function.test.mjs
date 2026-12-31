@@ -131,7 +131,32 @@ test('reports Gemini failures without logging receipt content', async () => {
       throw new DOMException('aborted', 'AbortError');
     });
     assert.equal((await timeout.json()).error, 'scan_timeout');
-    assert.deepEqual(logged, ['scan-receipt: Gemini returned 500']);
+    // 500 and unreadable answers are retried once before giving up.
+    assert.deepEqual(logged, ['scan-receipt: Gemini returned 500', 'scan-receipt: Gemini returned 500',
+      'scan-receipt: Gemini answer was not JSON', 'scan-receipt: Gemini answer was not JSON',
+      'scan-receipt: Gemini answer was not JSON', 'scan-receipt: Gemini answer was not JSON']);
+  } finally {
+    console.error = original;
+  }
+});
+
+test('retries once quietly when Gemini is briefly overloaded, and reads receipts with low thinking', async () => {
+  const replies = [{ status: 503, body: { error: { message: 'overloaded' } } }];
+  const sent = [];
+  const original = console.error;
+  console.error = () => {};
+  try {
+    const response = await handleRequest(scan({ images: [photo] }), env, async (url, init) => {
+      if (String(url).includes('/rest/v1/')) return new Response('7');
+      sent.push(JSON.parse(init.body));
+      const reply = replies.shift() ?? { status: 200, body: geminiReply({ store: 'M&S', date: '2026-12-30', total_pence: 1234, items: [], adjustments: [] }) };
+      return new Response(JSON.stringify(reply.body), { status: reply.status });
+    });
+    assert.equal(response.status, 200);
+    const { receipt, scans_left } = await response.json();
+    assert.deepEqual([receipt.store, receipt.date, receipt.total_pence, scans_left], ['M&S', '2026-12-30', 1234, 7]);
+    assert.equal(sent.length, 2);
+    assert.deepEqual(sent[0].generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
   } finally {
     console.error = original;
   }

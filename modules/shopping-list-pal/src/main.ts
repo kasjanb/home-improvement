@@ -9,7 +9,7 @@ import { extraRow, readSpendEditor, reconcileText, renderBudget, renderSpendEdit
 import { createScanner } from './scan';
 import { forgetOffline, pendingOffline, ShopSync } from './sync';
 import { date } from './text';
-import { renderHistory, renderItems, renderShell } from './view';
+import { renderHistory, renderItems, renderPastEditor, renderShell } from './view';
 import './style.css';
 
 export { forgetOffline, pendingOffline };
@@ -337,8 +337,102 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     }
   }
 
+  const pastDialog = el<HTMLDialogElement>('past-dialog');
+  const pastForm = el<HTMLFormElement>('past-form');
+  let past: { trip: string; item: Item; priced: boolean } | null = null;
+  let pastBusy = false;
+
+  function openPast(itemId: string) {
+    const item = historyItems?.find(entry => entry.id === itemId);
+    if (!item || !opened) return;
+    if (!shop?.ready) {
+      showNotice('Reconnect to change a past trip.');
+      return;
+    }
+    past = { trip: opened, item, priced: !!historyLines?.some(line => line.item_id === item.id) };
+    renderPastEditor(pastForm, item, past.priced, false);
+    if (!pastDialog.open) pastDialog.showModal();
+    pastForm.querySelector<HTMLInputElement>('#past-name')?.focus();
+  }
+
+  function pastError(message: string) {
+    const box = pastForm.querySelector<HTMLElement>('#past-error');
+    if (!box) return;
+    box.textContent = message;
+    box.hidden = !message;
+  }
+
+  function pastMessage(error: unknown) {
+    if (error instanceof ShopError && error.code === 'PGRST202') return 'Changing past trips needs the latest database update (migration 015). Try again in a few minutes.';
+    if (error instanceof ShopError && ['SL003', 'SL007', 'SL009'].includes(error.code)) return error.message;
+    if (error instanceof ShopError && error.retryable) return 'Couldn’t reach the list. Reconnect and try again.';
+    return 'Couldn’t change the trip. Please try again.';
+  }
+
+  async function changePast(change: (api: NonNullable<typeof shop>['api'], target: NonNullable<typeof past>) => Promise<void>, done: string) {
+    const current = shop;
+    const target = past;
+    if (!target || pastBusy) return;
+    if (!current?.ready) return pastError('You’re offline. Reconnect and try again.');
+    pastBusy = true;
+    pastError('');
+    pastForm.querySelectorAll('button').forEach(control => { control.disabled = true; });
+    try {
+      await change(current.api, target);
+      if (past === target) {
+        past = null;
+        pastDialog.close();
+      }
+      showNotice(done);
+      if (shop !== current) return;
+      if (opened === target.trip) {
+        const items = await current.api.tripItems(target.trip).catch(() => null);
+        if (items && opened === target.trip) historyItems = items;
+      }
+      await current.refresh();
+      await loadSpending();
+    } catch (error) {
+      if (past === target) pastError(pastMessage(error));
+      console.error('Changing a past trip failed', error);
+    } finally {
+      pastBusy = false;
+      pastForm.querySelectorAll('button').forEach(control => { control.disabled = false; });
+    }
+  }
+
+  pastForm.onsubmit = event => {
+    event.preventDefault();
+    const target = past;
+    if (!target) return;
+    const value = (id: string) => pastForm.querySelector<HTMLInputElement | HTMLSelectElement>(`#${id}`)?.value.trim() ?? '';
+    const name = value('past-name');
+    if (!name) {
+      pastError('Enter a name.');
+      pastForm.querySelector<HTMLInputElement>('#past-name')?.focus();
+      return;
+    }
+    const bought = pastForm.querySelector<HTMLInputElement>('input[name="past-bought"]:checked')?.value !== 'no';
+    const details = { name, quantity: value('past-quantity'), variant: value('past-variant'), category: value('past-category') as Category };
+    void changePast((api, { trip, item }) => api.editPast(trip, item.id, details, bought), `${name} updated on that trip.`);
+  };
+
+  pastForm.onclick = event => {
+    const action = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-past]')?.dataset.past : undefined;
+    if (!action || !past || pastBusy) return;
+    if (action === 'cancel') pastDialog.close();
+    else if (action === 'confirm-remove' || action === 'back') {
+      renderPastEditor(pastForm, past.item, past.priced, action === 'confirm-remove');
+      pastForm.querySelector<HTMLElement>('[autofocus]')?.focus();
+    } else if (action === 'remove') {
+      void changePast((api, { trip, item }) => api.removePast(trip, item.id), `${past.item.name} removed from that trip.`);
+    }
+  };
+  pastDialog.onclose = () => { if (!pastBusy) past = null; };
+
   el('history').onclick = async event => {
     if (!(event.target instanceof Element) || !shop) return;
+    const pastItem = event.target.closest<HTMLElement>('[data-past-edit]')?.dataset.pastEdit;
+    if (pastItem) { openPast(pastItem); return; }
     const spendTrip = event.target.closest<HTMLElement>('[data-spend]')?.dataset.spend;
     if (spendTrip) { void openEditor(spendTrip); return; }
     const id = event.target.closest<HTMLElement>('[data-trip]')?.dataset.trip;

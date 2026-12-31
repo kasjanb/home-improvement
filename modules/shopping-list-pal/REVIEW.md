@@ -50,9 +50,29 @@ Before relying on it, try it on 5–10 real Sainsbury's and M&S receipts and che
 - [ ] Faded, creased or angled photos either read correctly or clearly ask you to check.
 - [ ] Typing the total by hand still works when scanning fails.
 
+**First real use (31 Dec 2026) and fixes:**
+
+- Reading often timed out or said it couldn't read the receipt, needing 3–4 tries. The function now asks Gemini to think less (it only needs to copy printed text, and its default high thinking was running past the time limit), allows up to 110 seconds, and quietly retries once if Google is briefly overloaded or returns an unreadable answer. Each failed try still uses one of the 20 daily scans. Check whether reading now works first time.
+- A scanned M&S receipt added with **Log a shop** didn't show in the week or month totals. The saving and totals code counts logged shops, so the likeliest cause is a misread receipt date (for example the wrong year), which puts the shop outside this week and month. The prompt now spells out UK day-first dates and to ignore offer expiry dates. The review also warns when the date is more than two weeks ago, or when no date could be read. **To fix that shop:** open it in **Trip history**, check the date under the shop, tap **Edit spending** and correct **Receipt date**. If the date was right and it still isn't counted, report it.
+- [ ] Reading works first time on most receipts.
+- [ ] The receipt date is right, and the warning appears if it isn't recent.
+
 Note anything wrong without sharing the photos, for example "M&S, line 'COOK SHOP BEEF' read £4.50 instead of £5.40". If results aren't good enough, the model can be changed with the `GEMINI_MODEL` secret without changing the app.
 
 See [the plan](docs/prices-and-spending-plan.md#phase-3-receipt-scanning).
+
+### Fixing finished trips: check in use
+
+User request: remove or edit individual items on completed lists, for example "Carrot" and "Carrots" added twice by two people, or Spinach ticked off because it was already at home, leaving a "dead" item with no price on the receipt.
+
+Built ([migration 015](../../supabase/migrations/015_shopping_edit_past_items.sql)): open a finished trip in **Trip history** and tap the pencil beside an item. You can rename it, change its quantity, variant or category, mark it **Bought** or **Not bought**, or **Remove from this trip**. The other phone sees the change.
+
+- A renamed item keeps its price, and its price history moves to the new name.
+- Removing an item that has a price keeps the price on the trip as an extra, so totals don't change.
+- An item with a price can't be marked **Not bought**; remove its price in **Edit spending** first.
+- Logged shops have no list items; change them in **Edit spending**.
+- [ ] Fix today's Carrot/Carrots and Spinach this way and check the trip and totals look right.
+- Still open: merging two differently named products across many trips (see **Pack sizes** below) isn't built.
 
 ### Pack sizes in price comparisons: consider in future
 

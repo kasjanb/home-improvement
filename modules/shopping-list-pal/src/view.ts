@@ -102,6 +102,9 @@ export function renderShell(root: HTMLElement) {
         <form id="scan-form" novalidate></form>
       </dialog>
       <input type="file" id="scan-file" accept="image/*" multiple hidden aria-hidden="true" tabindex="-1">
+      <dialog id="past-dialog" class="sheet" aria-labelledby="past-title">
+        <form id="past-form" novalidate></form>
+      </dialog>
       <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-description">
         <form method="dialog">
           <h2 id="remove-title">Remove item?</h2>
@@ -181,7 +184,8 @@ export function renderHistory(
         const line = prices?.byItem.get(item.id);
         return `<li><span class="result ${item.checked ? 'bought' : ''}">
         ${item.checked ? icon('check', 16) : '–'}</span>${itemInfo(item)}
-        <span class="trip-result">${item.checked ? 'Bought' : 'Skipped'}${line ? `<span class="price">${esc(lineDetail(line))}</span>` : ''}</span></li>`;
+        <span class="trip-result">${item.checked ? 'Bought' : 'Skipped'}${line ? `<span class="price">${esc(lineDetail(line))}</span>` : ''}</span>
+        ${logged ? '' : `<button type="button" class="past-edit quiet" data-past-edit="${esc(item.id)}" aria-label="Edit ${esc(item.name)} on this trip">${icon('edit', 15)}</button>`}</li>`;
       }).join('')}</ul>` : ''}
         ${prices?.extras.length ? `<h4 class="extras-title">${logged ? 'Items' : 'Extras'}</h4><ul>${prices.extras.map(line => `<li>
           <span class="result bought">${icon('plus', 15)}</span><span class="item-info"><span class="item-name">${esc(line.label)}</span></span>
@@ -191,4 +195,44 @@ export function renderHistory(
     </article>`;
   }).join('') || `<div class="empty"><span>${icon('history', 25)}</span><h3>No trips yet</h3><p>Your completed shopping trips will appear here.</p></div>`;
   if (focused) el.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
+}
+
+/** The sheet for fixing an item on a finished trip, or confirming its removal. */
+export function renderPastEditor(form: HTMLFormElement, item: Item, priced: boolean, confirmRemove: boolean) {
+  if (confirmRemove) {
+    form.innerHTML = `
+      <h2 id="past-title">Remove ${esc(item.name)} from this trip?</h2>
+      <p class="spend-sub">${priced ? 'Its price stays on the trip as an extra, so your spending totals don’t change.'
+        : 'It won’t appear in this trip’s history any more.'}</p>
+      <p id="past-error" class="notice" role="alert" hidden></p>
+      <div class="dialog-actions past-actions">
+        <button type="button" class="danger" data-past="remove">Remove item</button>
+        <button type="button" class="secondary" data-past="back" autofocus>Keep item</button>
+      </div>`;
+    return;
+  }
+  form.innerHTML = `
+    <h2 id="past-title">Edit item on this trip</h2>
+    <p class="spend-sub">Fix a typo, a duplicate or something you didn’t actually buy. The live list isn’t affected.</p>
+    <div class="past-fields">
+      <label class="wide">Name<input id="past-name" maxlength="100" autocomplete="off" value="${esc(item.name)}" required></label>
+      <label>Quantity<input id="past-quantity" maxlength="24" autocomplete="off" value="${esc(item.quantity)}"></label>
+      <label>Variant<input id="past-variant" maxlength="80" autocomplete="off" value="${esc(item.variant)}"></label>
+      <label class="wide">Category<select id="past-category">${(Object.keys(categories) as Category[]).map(key =>
+        `<option value="${key}" ${key === item.category ? 'selected' : ''}>${esc(categories[key].label)}</option>`).join('')}</select></label>
+    </div>
+    <fieldset>
+      <legend>On this trip</legend>
+      <div class="chips">
+        <label class="chip"><input type="radio" name="past-bought" value="yes" ${item.checked ? 'checked' : ''}>Bought</label>
+        <label class="chip"><input type="radio" name="past-bought" value="no" ${item.checked ? '' : 'checked'}>Not bought</label>
+      </div>
+      ${priced ? '<span class="hint">This item has a price from the receipt, so it counts as bought.</span>' : ''}
+    </fieldset>
+    <p id="past-error" class="notice" role="alert" hidden></p>
+    <div class="dialog-actions past-actions">
+      <button type="submit" class="primary" id="past-save">Save changes</button>
+      <button type="button" class="secondary" data-past="cancel">Cancel</button>
+      <button type="button" class="remove quiet" data-past="confirm-remove">${icon('trash', 16)} Remove from this trip</button>
+    </div>`;
 }

@@ -233,3 +233,10 @@ dialog.scan .scan-adjustments .check strong { margin-left: auto; font-variant-nu
 #finish-dialog .finish-hint { margin-top: 0; color: var(--muted); font-size: .85rem; }
 #finish-dialog .finish-actions { flex-direction: column; align-items: stretch; }
 #finish-dialog .finish-actions button { width: 100%; min-height: 46px; }
+.mod-shopping .trip li .past-edit { flex: 0 0 40px; width: 40px; min-height: 40px; margin: -6px -6px -6px 0; color: var(--action); }
+dialog.sheet .past-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-bottom: 10px; }
+dialog.sheet .past-fields .wide { grid-column: 1 / -1; }
+dialog.sheet .past-fields input, dialog.sheet .past-fields select { margin-top: 3px; }
+dialog.sheet .past-actions { flex-direction: column; align-items: stretch; margin-top: 6px; }
+dialog.sheet .past-actions button { width: 100%; }
+dialog.sheet .past-actions .remove { color: var(--red); margin-top: 2px; }

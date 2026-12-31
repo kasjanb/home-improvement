@@ -369,3 +369,54 @@ test('finishing can carry unchecked items over to the next list while history ke
     await db.close();
   }
 });
+
+test('fixes items on finished trips while keeping prices and totals consistent', async () => {
+  const { db, alice, bob, outsider, as, one } = await household([...base, '008_shopping_spending.sql',
+    '009_shopping_price_history.sql', '013_shopping_receipts.sql', '014_shopping_carry_over.sql', '015_shopping_edit_past_items.sql']);
+  try {
+    const unsafe = (await db.query(`select proname, prosrc from pg_proc where pronamespace = 'public'::regnamespace and proname like 'shopping%'`)).rows
+      .flatMap(({ proname, prosrc }) => (prosrc.match(/\b(update\s+public\.\w+\s+set|delete\s+from)\b[^;]*/gi) ?? [])
+        .filter(statement => !/\bwhere\b/i.test(statement)).map(statement => `${proname}: ${statement.trim()}`));
+    assert.deepEqual(unsafe, []);
+    await as(alice);
+    const snapshot = async () => (await one('select public.shopping_snapshot() as data')).data;
+    const edit = 'select public.shopping_edit_past_item($1, $2, $3, $4, $5, $6, $7)';
+    const trip = (await snapshot()).tripId;
+    for (const name of ['Carrot', 'Carrots', 'Spinach']) {
+      await db.query("select public.shopping_save_item($1, null, $2, '', '', 'produce')", [trip, name]);
+    }
+    const ids = Object.fromEntries((await snapshot()).items.map(item => [item.name, item.id]));
+    for (const id of Object.values(ids)) await db.query('select public.shopping_set_checked($1, $2, true)', [trip, id]);
+    await assert.rejects(db.query(edit, [trip, ids.Carrot, 'Carrot', '', '', 'produce', true]), { code: 'SL009' });
+    await db.query('select public.shopping_finish($1, false)', [trip]);
+    await db.query(save, [trip, 0, false, "Sainsbury's", '2026-12-30', 250, 0, false,
+      JSON.stringify([{ item_id: ids.Carrots, amount_pence: 60 }, { item_id: ids.Spinach, amount_pence: 150 }])]);
+
+    // A duplicate with no price just disappears from the trip.
+    await db.query('select public.shopping_remove_past_item($1, $2)', [trip, ids.Carrot]);
+    await assert.rejects(db.query('select public.shopping_remove_past_item($1, $2)', [trip, ids.Carrot]), { code: 'SL003' });
+    assert.deepEqual([(await snapshot()).history[0].total, (await snapshot()).history[0].bought], [2, 2]);
+    // A priced item can't be marked not bought, but renaming moves its price history to the new name.
+    await assert.rejects(db.query(edit, [trip, ids.Spinach, 'Spinach', '', '', 'produce', false]), { code: 'SL009' });
+    await db.query(edit, [trip, ids.Carrots, 'Carrots', '1 kg', 'Loose', 'produce', true]);
+    assert.deepEqual((await db.query('select label, variant from public.shopping_purchases where item_id = $1', [ids.Carrots])).rows,
+      [{ label: 'Carrots', variant: 'Loose' }]);
+    assert.equal((await one('select revision from public.shopping_spend where trip_id = $1', [trip])).revision, 2);
+    // Removing a priced item keeps its price as an extra, so the trip total doesn't change.
+    await as(bob);
+    await db.query('select public.shopping_remove_past_item($1, $2)', [trip, ids.Spinach]);
+    const spend = (await one('select public.shopping_trip_spend($1) as data', [trip])).data;
+    assert.deepEqual(spend.lines.map(line => [line.label, line.item_id === null, line.amount_pence]), [['Carrots', false, 60], ['Spinach', true, 150]]);
+    assert.equal((await one('select public.shopping_spending($1::date) as data', ['2026-12-31'])).data.week.spent_pence, 250);
+    assert.deepEqual((await snapshot()).items, []);
+    assert.equal((await snapshot()).history[0].total, 1);
+    // Validation and access.
+    await assert.rejects(db.query(edit, [trip, ids.Carrots, '  ', '', '', 'produce', true]), { code: 'SL007' });
+    await as(outsider);
+    await assert.rejects(db.query(edit, [trip, ids.Carrots, 'Carrots', '', '', 'produce', true]), { code: '42501' });
+    await db.exec('reset role; set role anon;');
+    await assert.rejects(db.query('select public.shopping_remove_past_item($1, $2)', [trip, ids.Carrots]), { code: '42501' });
+  } finally {
+    await db.close();
+  }
+});

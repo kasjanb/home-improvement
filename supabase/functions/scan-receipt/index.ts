@@ -62,9 +62,11 @@ export const MAX_IMAGE_CHARS = 5_600_000;
 const MAX_BODY_CHARS = MAX_IMAGES * MAX_IMAGE_CHARS + 10_000;
 const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
 const DEFAULT_ORIGINS = ['https://kasjanb.github.io', 'http://localhost:5173', 'http://localhost:4173'];
-const TIMEOUT_MS = 60_000;
-/** Cards hold more text than receipts; stays under Supabase's 150 s function limit. */
+/** Total time for reading, including one retry; stays under Supabase's 150 s function limit. */
+const TIMEOUT_MS = 110_000;
 const CARD_TIMEOUT_MS = 110_000;
+/** Retry only if at least this much of the time is left. */
+const RETRY_MIN_MS = 40_000;
 
 const PROMPT = `You read photos of one UK supermarket till receipt (usually Sainsbury's or M&S) and return its contents as JSON.
 Several photos are parts of the same long receipt, top to bottom, and may overlap: list each printed line once.
@@ -85,6 +87,8 @@ Rules:
 - Ignore payment card details, loyalty card numbers, points earned or balances, "You saved" summaries, VAT analysis,
   store address, staff and till numbers, barcodes and adverts.
 - store is the retailer name; date is the purchase date as YYYY-MM-DD; use null if not readable.
+  UK receipts print the day first (e.g. 30/12/26 or 30DEC2026 is 2026-12-30); a two-digit year is 20YY. Use the
+  transaction date and time line, never offer, voucher, coupon or points expiry dates.
 - Set uncertain to true for any item whose label, quantity or amount you can't read confidently. Never guess a missing line.`;
 
 const CARD_PROMPT = `You read photos of one printed recipe card (usually a Gousto card) and return the recipe as JSON.
@@ -328,46 +332,58 @@ async function useAllowance(request: Request, env: Env, fetcher: Fetch, kind: Sc
 
 async function askGemini(images: { mime_type: string; data: string }[], env: Env, fetcher: Fetch, kind: ScanKind = 'receipt') {
   const card = kind === 'recipe_card';
+  const what = card ? 'card' : 'receipt';
   const retry = card ? 'Try again, or type the recipe.' : 'Try again, or type the total.';
   const model = (env.GEMINI_MODEL || DEFAULT_MODEL).trim();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), card ? CARD_TIMEOUT_MS : TIMEOUT_MS);
-  // Copying printed text needs little reasoning, so cards ask the default model to think less and answer sooner.
+  const deadline = Date.now() + (card ? CARD_TIMEOUT_MS : TIMEOUT_MS);
+  // Copying printed text needs little reasoning, so ask the default model to think less and answer sooner:
+  // at its default level long receipts and cards often ran past the timeout.
   // Other models may not accept this setting, so it applies only to the default.
-  const thinking = card && model === DEFAULT_MODEL ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {};
-  let response: Response;
-  try {
-    response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-      method: 'POST',
-      signal: controller.signal,
-      headers: { 'x-goog-api-key': env.GEMINI_API_KEY!, 'content-type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: card ? CARD_PROMPT : PROMPT }, ...images.map(image => ({ inline_data: image }))] }],
-        generationConfig: {
-          temperature: 0, responseMimeType: 'application/json', responseJsonSchema: card ? CARD_SCHEMA : RECEIPT_SCHEMA, ...thinking,
-        },
-      }),
-    });
-  } catch {
-    throw new Failure(504, 'scan_timeout', `Reading the ${card ? 'card' : 'receipt'} took too long. ${retry}`);
-  } finally {
-    clearTimeout(timer);
-  }
-  if (response.status === 429) throw new Failure(429, 'provider_busy', `The ${card ? 'card' : 'receipt'} reader is busy. Wait a minute and try again.`);
-  if (!response.ok) {
-    // Status only: the provider's error body could echo request content.
-    console.error(`scan-receipt: Gemini returned ${response.status}`);
-    throw new Failure(502, 'scan_failed', `Couldn’t read the ${card ? 'card' : 'receipt'}. ${retry}`);
-  }
-  const body = await response.json().catch(() => null) as
-    { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
-  const answer = body?.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text ?? '').join('') ?? '';
+  const thinking = model === DEFAULT_MODEL ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {};
+  const request = JSON.stringify({
+    contents: [{ role: 'user', parts: [{ text: card ? CARD_PROMPT : PROMPT }, ...images.map(image => ({ inline_data: image }))] }],
+    generationConfig: {
+      temperature: 0, responseMimeType: 'application/json', responseJsonSchema: card ? CARD_SCHEMA : RECEIPT_SCHEMA, ...thinking,
+    },
+  });
   let parsed: unknown;
-  try {
-    parsed = JSON.parse(answer);
-  } catch {
-    throw new Failure(502, 'scan_failed', card ? 'Couldn’t read the card. Try a clearer photo, or type the recipe.'
-      : 'Couldn’t read the receipt. Try a clearer photo, or type the total.');
+  for (let attempt = 1; ; attempt++) {
+    // The free tier is often briefly overloaded; one quiet retry saves the shopper a manual one, time permitting.
+    const canRetry = attempt === 1 && deadline - Date.now() > RETRY_MIN_MS;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), Math.max(0, deadline - Date.now()));
+    let response: Response;
+    try {
+      response = await fetcher(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'x-goog-api-key': env.GEMINI_API_KEY!, 'content-type': 'application/json' },
+        body: request,
+      });
+    } catch {
+      throw new Failure(504, 'scan_timeout', `Reading the ${what} took too long. ${retry}`);
+    } finally {
+      clearTimeout(timer);
+    }
+    if (response.status === 429) throw new Failure(429, 'provider_busy', `The ${what} reader is busy. Wait a minute and try again.`);
+    if (!response.ok) {
+      // Status only: the provider's error body could echo request content.
+      console.error(`scan-receipt: Gemini returned ${response.status}`);
+      if (response.status >= 500 && canRetry) continue;
+      throw new Failure(502, 'scan_failed', `Couldn’t read the ${what}. ${retry}`);
+    }
+    const body = await response.json().catch(() => null) as
+      { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
+    const answer = body?.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text ?? '').join('') ?? '';
+    try {
+      parsed = JSON.parse(answer);
+      break;
+    } catch {
+      console.error('scan-receipt: Gemini answer was not JSON');
+      if (canRetry) continue;
+      throw new Failure(502, 'scan_failed', card ? 'Couldn’t read the card. Try a clearer photo, or type the recipe.'
+        : 'Couldn’t read the receipt. Try a clearer photo, or type the total.');
+    }
   }
   if (!card) return cleanReceipt(parsed);
   const recipe = cleanRecipeCard(parsed);

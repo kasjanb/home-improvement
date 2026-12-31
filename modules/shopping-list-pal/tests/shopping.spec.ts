@@ -280,6 +280,29 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
           return reply(items.filter(item => item.trip_id === requested));
         }
         const payload = request.postDataJSON();
+        if (url.pathname.endsWith('/shopping_edit_past_item') || url.pathname.endsWith('/shopping_remove_past_item')) {
+          const past = history.find(entry => entry.id === payload.p_trip);
+          const item = items.find(entry => entry.trip_id === payload.p_trip && entry.id === payload.p_item);
+          if (!past) return reply({ code: 'SL009', message: 'Only items on finished trips can be changed here' }, 400);
+          if (!item) return reply({ code: 'SL003', message: 'This item is no longer available' }, 400);
+          const spend = spends.get(payload.p_trip);
+          const line = spend?.lines.find(entry => entry.item_id === item.id);
+          if (url.pathname.endsWith('/shopping_edit_past_item')) {
+            if (!payload.p_checked && line) {
+              return reply({ code: 'SL009', message: 'This item has a price from the receipt, so it was bought. Remove its price in Edit spending first, or remove the item.' }, 400);
+            }
+            Object.assign(item, { name: payload.p_name, quantity: payload.p_quantity, variant: payload.p_variant, category: payload.p_category, checked: payload.p_checked });
+            if (line) Object.assign(line, { label: payload.p_name, variant: payload.p_variant, category: payload.p_category });
+          } else {
+            items.splice(items.indexOf(item), 1);
+            if (line) line.item_id = null;
+          }
+          if (line) spend!.revision++;
+          const left = items.filter(entry => entry.trip_id === past.id);
+          Object.assign(past, { total: left.length, bought: left.filter(entry => entry.checked).length });
+          notify('shopping_items');
+          return reply(null);
+        }
         if (payload.p_trip !== trip) return reply({ code: 'SL001', message: 'Trip closed' }, 400);
         if (url.pathname.endsWith('/shopping_save_item')) {
           const existing = items.find(item => item.id === payload.p_item);
@@ -848,12 +871,17 @@ test('scans a receipt, sends only a cleaned photo, and saves the reviewed prices
   // Scanning again learns from the confirmed review: the corrected lines are now preselected.
   await page.getByRole('button', { name: /Sainsbury's · £16.12/ }).click();
   await page.getByRole('button', { name: 'Edit spending' }).click();
-  household.scanReply(200, { receipt: scanned, scans_left: 17 });
+  // A misread year would put the shop outside this week's and month's totals, so the review flags old dates.
+  household.scanReply(200, { receipt: { ...scanned, date: '2025-12-30' }, scans_left: 17 });
   chooser = page.waitForEvent('filechooser');
   await page.getByRole('dialog', { name: 'Edit spending' }).getByRole('button', { name: 'Scan receipt' }).click();
   await (await chooser).setFiles({ name: 'receipt.jpg', mimeType: 'image/jpeg', buffer: photo });
   await scan.getByRole('button', { name: 'Read receipt' }).click();
   await expect(review.getByText('This trip already has 5 item prices. Saving the receipt replaces them.')).toBeVisible();
+  const dateNote = review.locator('#scan-date-note');
+  await expect(dateNote).toHaveText('Dated 30 Dec 2025, more than two weeks ago, so it won’t count in this week’s totals or this month’s. Check it matches the receipt.');
+  await review.getByLabel('Receipt date').fill(londonDay(new Date()));
+  await expect(dateNote).toBeHidden();
   await expect(review.getByRole('combobox', { name: 'What is JS CHKN BRST FILLETS 640G?' })).toHaveValue(/^item:/);
   await expect(review.getByRole('combobox', { name: 'What is TULIPS 10 STEM?' })).toHaveValue(/^product:/);
   await expect(review.locator('.scan-row[data-state=low], .scan-row[data-state=medium]')).toHaveCount(1);
@@ -898,6 +926,64 @@ test('carries unbought items over to the next list on both phones while history 
     await phone.getByRole('button', { name: 'Trip history' }).click();
     await phone.getByRole('button', { name: /2 of 4 picked up/ }).click();
     await expect(phone.getByText('Skipped', { exact: true })).toHaveCount(2);
+  } finally {
+    await other.close();
+  }
+});
+
+test('fixes a duplicate and an item that wasn’t bought on a finished trip, keeping its prices', async ({ context, page, browser, baseURL }) => {
+  const household = fakeHousehold();
+  household.add('Carrot', 'produce', '', '', true);
+  household.add('Carrots', 'produce', '', '', true);
+  household.add('Spinach', 'produce', '', 'Baby', true);
+  const trip = household.current()[0].trip_id;
+  const carrots = household.current()[1].id;
+  household.finish();
+  household.spends.set(trip, { trip_id: trip, logged: false, store: "Sainsbury's", purchased_on: londonDay(new Date()), paid_pence: 250,
+    adjust_pence: 0, complete: false, revision: 1,
+    lines: [{ item_id: carrots, label: 'Carrots', variant: '', category: 'produce', amount_pence: 60, quantity: 1, unit: 'each', saving_pence: 0 }] });
+  await household.connect(context);
+  const other = await browser.newContext();
+  const output = process.env.SHOPPING_SCREENSHOTS;
+  try {
+    await household.connect(other, 'bob');
+    const phone = await other.newPage();
+    await Promise.all([page.goto(`./${route}`), phone.goto(`${baseURL}${route}`)]);
+    for (const device of [page, phone]) await device.getByRole('button', { name: 'Trip history' }).click();
+    await page.getByRole('button', { name: /3 of 3 picked up/ }).click();
+
+    await page.getByRole('button', { name: 'Edit Carrot on this trip' }).click();
+    const sheet = page.getByRole('dialog', { name: /item on this trip|from this trip/ });
+    await sheet.getByRole('button', { name: 'Remove from this trip' }).click();
+    await expect(sheet).toContainText('Remove Carrot from this trip?');
+    await sheet.getByRole('button', { name: 'Remove item' }).click();
+    await expect(page.getByText('Carrot removed from that trip.')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Edit Carrot on this trip' })).toHaveCount(0);
+    await expect(phone.getByRole('button', { name: /2 of 2 picked up/ })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit Spinach on this trip' }).click();
+    await expect(sheet.getByLabel('Variant')).toHaveValue('Baby');
+    await sheet.getByText('Not bought', { exact: true }).click();
+    if (output) await page.screenshot({ path: join(output, 'shopping-edit-past-item-phone.png'), animations: 'disabled' });
+    await sheet.getByRole('button', { name: 'Save changes' }).click();
+    await expect(page.getByRole('button', { name: /1 of 2 picked up/ })).toBeVisible();
+    await expect(page.getByText('Skipped', { exact: true })).toHaveCount(1);
+    await expect(phone.getByRole('button', { name: /1 of 2 picked up/ })).toBeVisible();
+
+    // A priced item can't be marked not bought; renaming keeps its price.
+    await page.getByRole('button', { name: 'Edit Carrots on this trip' }).click();
+    await expect(sheet).toContainText('This item has a price from the receipt');
+    await sheet.getByText('Not bought', { exact: true }).click();
+    await sheet.getByRole('button', { name: 'Save changes' }).click();
+    await expect(sheet.getByRole('alert')).toContainText('so it was bought');
+    await sheet.getByText('Bought', { exact: true }).click();
+    await sheet.getByLabel('Variant').fill('Loose');
+    await sheet.getByRole('button', { name: 'Save changes' }).click();
+    await expect(sheet).toBeHidden();
+    await expect(page.getByText('Loose')).toBeVisible();
+    await expect(page.getByText('£0.60', { exact: true })).toBeVisible();
+    expect(household.spends.get(trip)!.lines[0]).toMatchObject({ item_id: carrots, label: 'Carrots', variant: 'Loose', amount_pence: 60 });
+    if (output) await page.screenshot({ path: join(output, 'shopping-past-trip-fixed-phone.png'), animations: 'disabled' });
   } finally {
     await other.close();
   }

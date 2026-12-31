@@ -5,7 +5,7 @@ import {
   type Choice, type ReviewRow,
 } from './receipt';
 import { exportPhoto, loadPhoto, paint, type Photo } from './scan-photo';
-import { renderCapture, renderReview, renderRow, totalsText, type ReviewView } from './scan-view';
+import { dateNote, renderCapture, renderReview, renderRow, totalsText, type ReviewView } from './scan-view';
 import { ScanError, spendingMissing, type spendingApi } from './spending';
 
 export interface ScanTarget {
@@ -167,9 +167,10 @@ export function createScanner(dialog: HTMLDialogElement, form: HTMLFormElement, 
       const candidates = candidatesFor(current.items, context.products);
       const built = buildReview(receipt, candidates, context.aliases);
       built.rows.sort((a, b) => priority(a) - priority(b));
-      const date = receipt.date && receipt.date >= '2000-01-01' && receipt.date <= current.maxDate ? receipt.date : current.date;
+      const dateRead = !!receipt.date && receipt.date >= '2000-01-01' && receipt.date <= current.maxDate;
+      const date = dateRead ? receipt.date! : current.date;
       review = {
-        ...built, candidates, stores: current.stores, store, date, maxDate: current.maxDate, paid: receipt.total_pence,
+        ...built, candidates, stores: current.stores, store, date, dateRead, maxDate: current.maxDate, paid: receipt.total_pence,
         replaces: current.replaces, scansLeft: typeof scans_left === 'number' ? scans_left : null, importId: crypto.randomUUID(),
       };
       reading = false;
@@ -329,7 +330,14 @@ export function createScanner(dialog: HTMLDialogElement, form: HTMLFormElement, 
     const element = event.target;
     if (!review || !(element instanceof HTMLInputElement)) return;
     const row = review.rows[Number(element.closest<HTMLElement>('.scan-row')?.dataset.row)];
-    if (element.hasAttribute('data-amount') && row) {
+    if (element.id === 'scan-date') {
+      review.date = element.value;
+      const note = field('#scan-date-note');
+      if (note) {
+        note.textContent = dateNote(element.value, review.maxDate, true);
+        note.hidden = !note.textContent;
+      }
+    } else if (element.hasAttribute('data-amount') && row) {
       const pence = parsePence(element.value);
       if (typeof pence === 'number') row.amount_pence = pence;
     } else if (element.hasAttribute('data-extra-name') && row?.choice?.type === 'extra') {
