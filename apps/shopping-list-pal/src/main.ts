@@ -1,4 +1,5 @@
 import { backend, client, ShopError } from './backend';
+import { setupDisplay } from './display';
 import { categories, splitDictation, suggestCategory, type Category, type Item } from './model';
 import { cachedAccount, ShopSync } from './sync';
 import { renderHistory, renderItems, renderShell } from './view';
@@ -6,6 +7,7 @@ import './style.css';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 renderShell(root);
+setupDisplay();
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
 const input = (id: string) => el<HTMLInputElement>(id);

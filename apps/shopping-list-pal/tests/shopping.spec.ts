@@ -1,4 +1,4 @@
-import { expect, test, type BrowserContext } from '@playwright/test';
+import { devices, expect, test, type BrowserContext } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type { Category, Item, Trip } from '../src/model';
@@ -281,4 +281,106 @@ test('renders the list and history on a narrow phone screen', async ({ context, 
   await page.getByRole('button', { name: /2 of 2 picked up/ }).click();
   await expect(page.getByText('Conference')).toBeVisible();
   if (output) await page.screenshot({ path: join(output, 'shopping-history-phone.png'), fullPage: true, animations: 'disabled' });
+});
+
+test('follows System, remembers theme overrides, and keeps list and dialog colors readable', async ({ context, page }) => {
+  const household = fakeHousehold();
+  household.add('Lemons', 'produce', '2', 'Unwaxed', true);
+  household.add('Salmon fillets', 'chilled', '2', 'Skin-on');
+  household.add('Oat milk', 'other', '1 L');
+  await household.connect(context);
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.goto('./');
+  await expect(page.getByText('Shared household list')).toBeVisible();
+  await page.getByText('Display settings', { exact: true }).click();
+  const menu = page.getByRole('combobox', { name: 'Theme', exact: true });
+  const root = page.locator('html');
+  const themeColor = page.locator('meta[name=theme-color]');
+  await expect(menu).toHaveValue('system');
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+
+  const output = process.env.SHOPPING_SCREENSHOTS;
+  for (const theme of ['light', 'dark']) {
+    await menu.selectOption(theme);
+    await expect(root).toHaveAttribute('data-theme', theme);
+    const mastColor = await root.evaluate(el => getComputedStyle(el).getPropertyValue('--mast').trim());
+    await expect(themeColor).toHaveAttribute('content', mastColor);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+    if (output) await page.screenshot({ path: join(output, `shopping-display-${theme}-phone.png`), fullPage: true, animations: 'disabled' });
+    await page.getByRole('button', { name: 'Finish shopping' }).click();
+    const contrast = await page.evaluate(() => {
+      function luminance(rgb: string) {
+        const channels = rgb.match(/\d+/g)!.slice(0, 3).map(Number);
+        const linear = channels.map(value => {
+          const s = value / 255;
+          return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+        });
+        return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+      }
+      function ratio(foreground: string, background: string) {
+        const [low, high] = [luminance(foreground), luminance(background)].sort((a, b) => a - b);
+        return (high + 0.05) / (low + 0.05);
+      }
+      const style = (selector: string) => getComputedStyle(document.querySelector(selector)!);
+      const checked = style('.item-toggle[aria-pressed=true] .item-name');
+      const surface = style('.category').backgroundColor;
+      const dialog = style('#finish-dialog');
+      return {
+        labels: [...document.querySelectorAll('.category header')].flatMap(header => {
+          const background = getComputedStyle(header).backgroundColor;
+          return [ratio(getComputedStyle(header.querySelector('h3')!).color, background),
+            ratio(getComputedStyle(header.querySelector('.category-count')!).color, background)];
+        }),
+        checked: ratio(checked.color, surface),
+        strike: ratio(checked.textDecorationColor, surface),
+        dialog: ratio(dialog.color, dialog.backgroundColor),
+      };
+    });
+    for (const ratio of [...contrast.labels, contrast.checked, contrast.dialog]) expect(ratio).toBeGreaterThanOrEqual(4.5);
+    expect(contrast.strike).toBeGreaterThanOrEqual(3);
+    await page.getByRole('button', { name: 'Keep shopping' }).click();
+  }
+
+  await page.emulateMedia({ colorScheme: 'light' });
+  await page.reload();
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+  await page.getByText('Display settings', { exact: true }).click();
+  await expect(menu).toHaveValue('dark');
+  await menu.selectOption('system');
+  await expect(root).toHaveAttribute('data-theme', 'light');
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await expect(root).toHaveAttribute('data-theme', 'dark');
+});
+
+test('enters and exits browser fullscreen on supported phones', async ({ page }) => {
+  await page.goto('./');
+  await page.getByText('Display settings', { exact: true }).click();
+  await expect(page.getByText(/Add to Home Screen/)).toBeHidden();
+  await page.getByRole('button', { name: 'Full screen', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
+  await page.getByRole('button', { name: 'Exit full screen' }).click();
+  await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(false);
+  await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeVisible();
+});
+
+test('shows only the iPhone install hint in a browser and neither control when installed', async ({ browser, baseURL }) => {
+  const context = await browser.newContext(devices['iPhone 13']);
+  try {
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, 'standalone', { get: () => sessionStorage.getItem('test-installed') === 'true' });
+    });
+    const page = await context.newPage();
+    await page.goto(baseURL!);
+    await page.getByText('Display settings', { exact: true }).click();
+    await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeHidden();
+    await expect(page.getByText('Share → Add to Home Screen')).toBeVisible();
+    await page.evaluate(() => sessionStorage.setItem('test-installed', 'true'));
+    await page.reload();
+    await page.getByText('Display settings', { exact: true }).click();
+    await expect(page.getByText(/Add to Home Screen/)).toBeHidden();
+    await expect(page.getByRole('button', { name: 'Full screen', exact: true })).toBeHidden();
+    await expect(page.getByRole('combobox', { name: 'Theme' })).toBeVisible();
+  } finally {
+    await context.close();
+  }
 });

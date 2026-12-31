@@ -13,6 +13,7 @@ const paths = {
   edit: '<path d="m5 15 10-10 4 4-10 10-5 1zm8-8 4 4"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
   settings: '<path d="M4 7h16M4 17h16m-11-3v6m6-16v6"/>',
+  fullscreen: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>',
   arrow: '<path d="m9 6 6 6-6 6"/>',
   finish: '<path d="M5 21V4m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0"/>',
   logout: '<path d="M10 4H5v16h5m4-4 4-4-4-4m-5 4h9"/>',
@@ -38,6 +39,20 @@ export function renderShell(root: HTMLElement) {
       </div>
     </header>
     <main>
+      <details class="display-settings">
+        <summary>${icon('settings', 18)} Display settings ${icon('arrow', 15)}</summary>
+        <div class="display-controls">
+          <label for="theme-choice">Theme</label>
+          <select id="theme-choice">
+            <option value="system">System</option>
+            <option value="light">Light</option>
+            <option value="dark">Dark</option>
+          </select>
+          <button type="button" class="secondary" id="fullscreen-toggle" hidden>${icon('fullscreen', 18)} <span>Full screen</span></button>
+        </div>
+        <p id="iphone-install-hint" hidden>On iPhone, use <strong>Share → Add to Home Screen</strong>, then open the app without browser bars.</p>
+        <p id="display-feedback" class="notice" role="status" hidden></p>
+      </details>
       <section id="gate" class="gate">
         <p class="eyebrow">YOUR WEEKLY SHOP</p>
         <h2>One list, two shoppers.</h2>

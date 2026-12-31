@@ -4,6 +4,8 @@ Two shoppers share one grocery checklist. Type or dictate an item, optionally ad
 
 After you’ve opened the list online on a device, the installed app can reopen the saved list and queue checkmarks offline. Reconnect to sync. Adding, editing, removing, finishing, and opening trip details require a connection. If another device finishes a trip first, pending checkmarks for that trip aren’t applied to the new one. There’s no need to sign in again each shopping trip, but signing out clears this device’s saved list and pending changes.
 
+Open **Display settings** to choose **System**, **Light**, or **Dark**. System follows your device, and your choice stays on that device. **Full screen** is available in browsers that support it. On iPhone, use **Safari → Share → Add to Home Screen** and open the installed app instead. The full-screen button and install hint are hidden when the app is already open on its own.
+
 ## Set up the backend
 
 1. Sign in at [Supabase](https://supabase.com/dashboard), create a **Free** project, and wait for it to be ready. In the project’s **SQL Editor**, run [001 — Shopping List Pal](supabase/migrations/001_shopping_list_pal.sql) and then [002 — Item removal](supabase/migrations/002_remove_shopping_items.sql), once each. If your list already works and you’re adding item removal, run **only 002**: choose **New query**, paste the entire SQL file, and click **Run**.
