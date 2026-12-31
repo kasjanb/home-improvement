@@ -34,14 +34,10 @@ Scanning is optional. Everything else works without it. You only need a browser 
 1. **Check the database update.** [013 — Shopping receipts](../../supabase/migrations/013_shopping_receipts.sql) applies automatically when it's merged to `main`. Make sure its **Actions → Supabase migrations** run is green (see [Database migrations](../../README.md#database-migrations)).
 2. **Create a Gemini API key.** Open [Google AI Studio → API keys](https://aistudio.google.com/api-keys) and sign in with a Google account. Choose **Create API key**, pick or create a project, and copy the key. Don't set up billing; the free tier is enough. On the free tier, Google may use what's sent to improve its products. Keep the key private: never paste it into GitHub, the app or a chat.
 3. **Store the key in Supabase.** In your Supabase project, open **Edge Functions → Secrets**. Add a secret named `GEMINI_API_KEY`, paste the key as its value, and save.
-4. **Deploy the function.**
-   1. In Supabase, open **Edge Functions → Deploy a new function → Via Editor** and name it exactly `scan-receipt`.
-   2. Delete the example code and paste everything from [`scan-receipt/index.ts`](https://raw.githubusercontent.com/kasjanb/home-improvement/main/supabase/functions/scan-receipt/index.ts). If the repository is private, open [`index.ts` on GitHub](../../supabase/functions/scan-receipt/index.ts) and use **Copy raw file**.
-   3. Choose **Deploy function**.
-   4. Leave JWT verification on. If every scan says **Sign in again**, open the function's **Details**, turn off its JWT verification setting (labelled **Verify JWT** or **Enforce JWT verification**), and save. The function still checks that the caller is a signed-in household member.
+4. **Check the function.** GitHub deploys the [`scan-receipt` function](../../supabase/functions/scan-receipt/index.ts) automatically, with the database update, in **Actions → Supabase migrations** (see [Database migrations](../../README.md#database-migrations)). Make sure that run is green. If every scan says **Sign in again**, follow the JWT note there; don't change the function's settings in the dashboard.
 5. **Try it.** Open Home Hub, finish or open a trip, tap **Add spending → Scan receipt**, and scan a receipt.
 
-The function allows calls from `https://kasjanb.github.io`. If Home Hub is published at another address, add a secret named `ALLOWED_ORIGINS` with that origin, for example `https://example.github.io`. To try another free Gemini model, add a `GEMINI_MODEL` secret, for example `gemini-helium`. The default is `gemini-3.8-flash`. If you prefer the CLI, run `npx supabase login`, then `npx supabase link --project-ref <project-id>`, then `npx supabase secrets set GEMINI_API_KEY=<key>`, then `npx supabase functions deploy scan-receipt`.
+The function allows calls from `https://kasjanb.github.io`. If Home Hub is published at another address, add a secret named `ALLOWED_ORIGINS` with that origin, for example `https://example.github.io`. To try another free Gemini model, add a `GEMINI_MODEL` secret, for example `gemini-helium`. The default is `gemini-3.8-flash`. For your own separate Supabase project, deploy it with `npx supabase login`, then `npx supabase link --project-ref <project-id>`, then `npx supabase functions deploy scan-receipt`.
 
 ## Deploy and share
 

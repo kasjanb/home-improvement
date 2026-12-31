@@ -65,10 +65,11 @@ Pushing to `main` runs `.github/workflows/pages.yml`, which tests everything and
 
 ## Database migrations
 
-Nobody runs migrations by hand in the SQL Editor any more. When a push to `main` adds or changes a file in `supabase/migrations/`, [`.github/workflows/supabase-migrations.yml`](.github/workflows/supabase-migrations.yml) (**Actions → Supabase migrations**) does this:
+Nobody runs migrations by hand in the SQL Editor any more. When a push to `main` adds or changes a file in `supabase/migrations/` or `supabase/functions/`, [`.github/workflows/supabase-migrations.yml`](.github/workflows/supabase-migrations.yml) (**Actions → Supabase migrations**) does this:
 
 1. **Check migrations.** The workflow checks the file names and runs the database tests (`npm run test:db --workspaces --if-present`). Those tests include the check that every UPDATE or DELETE has a WHERE clause, because Supabase's pg-safeupdate rejects one without it. If anything fails, nothing reaches production.
 2. **Apply to production.** The official Supabase CLI (pinned in the workflow) links to project `yytbjoifwvcljsbjgvqg` and runs `supabase db push`. It applies only the migrations that aren't yet in the project's migration history (`supabase_migrations.schema_migrations`). Each file runs in a transaction, so if it fails, nothing from that file is kept, the run turns red and GitHub emails the owner.
+3. **Deploy Edge Functions.** Once the migrations are applied, it deploys every function in `supabase/functions/` (currently `scan-receipt`), with JWT verification on. Function secrets such as `GEMINI_API_KEY` stay in Supabase (**Edge Functions → Secrets**) and are never in GitHub. If every receipt scan says **Sign in again**, add the repository variable `SUPABASE_FUNCTIONS_NO_VERIFY_JWT` with the value `true` (**Settings → Secrets and variables → Actions → Variables**) and rerun the workflow. The function still checks household membership itself. Don't change this in the Supabase dashboard, because the next deploy would undo it.
 
 Only one run can push at a time, and the workflow never runs for pull requests, so forks never see the secrets. It deploys separately from the Pages workflow: both start from the same push, and Pages doesn't wait for migrations. The migration run usually finishes first because it skips the phone tests. If a migration fails, the new site may be live but its new feature will report a missing function until the migration is fixed. Check **Actions → Supabase migrations** whenever a migration is merged.
 
@@ -86,7 +87,7 @@ The workflow needs two repository secrets, under **Settings → Secrets and vari
 
 | Secret | What it is |
 |---|---|
-| `SUPABASE_ACCESS_TOKEN` | A Supabase personal access token from [supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) |
+| `SUPABASE_ACCESS_TOKEN` | Used for migrations and function deploys. A Supabase personal access token from [supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) |
 | `SUPABASE_DB_PASSWORD` | The project's database password (Supabase → **Project Settings → Database**, where you can reset it) |
 
 Never put these in the code, in an issue or in a chat. If the database password is reset, update `SUPABASE_DB_PASSWORD` too.
