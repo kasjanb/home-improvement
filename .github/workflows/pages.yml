@@ -1,11 +1,11 @@
-name: Shopping List Pal
+name: Home Improvement Pages
 
 on:
   pull_request:
-    paths: ['apps/shopping-list-pal/**', '.github/workflows/shopping-list-pal.yml']
+    paths: ['apps/**', 'shared/**', 'supabase/**', 'pages/**', 'scripts/**', 'package*.json', '.github/workflows/pages.yml']
   push:
     branches: [main]
-    paths: ['apps/shopping-list-pal/**', '.github/workflows/shopping-list-pal.yml']
+    paths: ['apps/**', 'shared/**', 'supabase/**', 'pages/**', 'scripts/**', 'package*.json', '.github/workflows/pages.yml']
   workflow_dispatch:
 
 permissions:
@@ -14,21 +14,18 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: apps/shopping-list-pal
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: apps/shopping-list-pal/package-lock.json
+          cache-dependency-path: package-lock.json
       - run: npm ci
-      - run: npm run test:db
+      - run: npm run test:db --workspaces --if-present
       - run: npx playwright install --with-deps chromium
-      - run: npm test
-      - run: npm run build
+      - run: npm test --workspaces --if-present
+      - run: npm run build:pages
         env:
           VITE_SUPABASE_URL: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_PUBLISHABLE_KEY }}
@@ -41,13 +38,10 @@ jobs:
           if [[ -z "$SUPABASE_URL" && -z "$SUPABASE_KEY" ]]; then
             echo "::notice::Publishing the setup screen. Add the Supabase variables and rerun this workflow to enable sign-in."
           fi
-      - name: Prepare Pages site
-        if: github.ref == 'refs/heads/main'
-        run: mkdir -p site/shopping-list-pal && cp -R dist/. site/shopping-list-pal/
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main'
         with:
-          path: apps/shopping-list-pal/site
+          path: site-build
 
   deploy:
     if: github.ref == 'refs/heads/main'
@@ -59,7 +53,7 @@ jobs:
       id-token: write
     environment:
       name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}shopping-list-pal/
+      url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment

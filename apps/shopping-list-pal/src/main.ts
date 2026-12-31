@@ -1,13 +1,16 @@
-import { backend, client, ShopError } from './backend';
-import { setupDisplay } from './display';
+import { approvalGate, createHouseholdClient, observeHouseholdAccount, readGoogleRedirectError, signInWithGoogle } from '@home-improvement/shared/auth';
+import { setupDisplay } from '@home-improvement/shared/display';
+import { ShopError } from './backend';
 import { categories, splitDictation, suggestCategory, type Category, type Item } from './model';
 import { cachedAccount, ShopSync } from './sync';
 import { renderHistory, renderItems, renderShell } from './view';
+import '@home-improvement/shared/styles.css';
 import './style.css';
 
+const client = createHouseholdClient('shopping-list-pal-auth');
 const root = document.querySelector<HTMLElement>('#app')!;
 renderShell(root);
-setupDisplay();
+setupDisplay('shopping-list-pal:theme');
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
 const input = (id: string) => el<HTMLInputElement>(id);
@@ -16,7 +19,6 @@ const form = el<HTMLFormElement>('add-form');
 const dialog = el<HTMLDialogElement>('finish-dialog');
 const removeDialog = el<HTMLDialogElement>('remove-dialog');
 let shop: ShopSync | null = null;
-let sessionUser: string | null = null;
 let tab: 'list' | 'history' = 'list';
 let busy = false;
 let editing: Item | null = null;
@@ -55,8 +57,9 @@ function render() {
     gate(shop.problem || 'Connecting to the household list…', { signOut: true, retry: !!shop.problem });
     return;
   }
-  if (!snapshot.member) {
-    gate('This Google account hasn’t been approved for the household list. Ask the owner to add it, then retry.', { signOut: true, retry: true });
+  const denied = approvalGate(snapshot.member, 'the household list');
+  if (denied) {
+    gate(denied.message, denied);
     return;
   }
   el('gate').hidden = true;
@@ -387,36 +390,11 @@ function selectAccount(user: string | null, confirmed: boolean) {
 resetForm();
 if (client) {
   const db = client;
-  const query = new URL(location.href);
-  if (query.searchParams.has('error') || new URLSearchParams(query.hash.slice(1)).has('error')) {
-    authError = 'Google sign-in wasn’t completed. Check your account and try again.';
-    history.replaceState(null, '', query.pathname);
-  }
-  db.auth.onAuthStateChange((event, session) => {
-    const id = session?.user.id ?? null;
-    sessionUser = id;
-    setTimeout(() => {
-      if (id !== sessionUser) return;
-      if (id) {
-        authError = '';
-        selectAccount(id, true);
-      } else {
-        selectAccount(event === 'INITIAL_SESSION' && !navigator.onLine ? cachedAccount() : null, false);
-      }
-    }, 0);
-  });
-  window.addEventListener('online', async () => {
-    if (shop && !sessionUser) {
-      const { data: { session }, error } = await db.auth.getSession();
-      if (error) console.error('Restoring shopping session failed', error);
-      if (session) {
-        sessionUser = session.user.id;
-        selectAccount(sessionUser, true);
-      } else if (error?.name !== 'AuthRetryableFetchError') {
-        selectAccount(null, false);
-      }
-    }
-  });
+  authError = readGoogleRedirectError();
+  const account = observeHouseholdAccount(db, (id, confirmed) => {
+    if (confirmed) authError = '';
+    selectAccount(id, confirmed);
+  }, cachedAccount);
   button('signin').onclick = async () => {
     if (!navigator.onLine) {
       authError = 'Reconnect to sign in.';
@@ -425,10 +403,7 @@ if (client) {
     }
     const signin = button('signin');
     signin.disabled = true;
-    const { error } = await db.auth.signInWithOAuth({
-      provider: 'google',
-      options: { redirectTo: `${location.origin}${location.pathname}`, queryParams: { prompt: 'select_account' } },
-    });
+    const { error } = await signInWithGoogle(db);
     if (error) {
       console.error('Starting shopping sign-in failed', error);
       authError = 'Couldn’t start Google sign-in. Please try again.';
@@ -441,8 +416,8 @@ if (client) {
     const { error } = await db.auth.signOut({ scope: 'local' });
     if (error) {
       console.error('Shopping sign-out returned an error', error);
-      authError = sessionUser ? 'Couldn’t sign out. Please try again.' : 'Signed out on this device. The server couldn’t be reached.';
-      if (sessionUser) showNotice(authError);
+      authError = account.signedIn() ? 'Couldn’t sign out. Please try again.' : 'Signed out on this device. The server couldn’t be reached.';
+      if (account.signedIn()) showNotice(authError);
       else selectAccount(null, false);
     }
   };

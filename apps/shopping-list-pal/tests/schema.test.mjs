@@ -18,8 +18,9 @@ test('only members can use the shared list; completed trips are immutable', asyn
       grant usage on schema auth to authenticated;
       create publication supabase_realtime;
     `);
-    await db.exec(await readFile(new URL('../supabase/migrations/001_shopping_list_pal.sql', import.meta.url), 'utf8'));
-    await db.exec(await readFile(new URL('../supabase/migrations/002_remove_shopping_items.sql', import.meta.url), 'utf8'));
+    const migrate = async filename => db.exec(await readFile(new URL(`../../../supabase/migrations/${filename}`, import.meta.url), 'utf8'));
+    await migrate('001_shopping_list_pal.sql');
+    await migrate('002_remove_shopping_items.sql');
     for (const id of [alice, bob, outsider]) await db.query('insert into auth.users values ($1)', [id]);
     for (const id of [alice, bob]) await db.query('insert into public.shopping_members values ($1)', [id]);
     const as = async id => {
@@ -35,6 +36,18 @@ test('only members can use the shared list; completed trips are immutable', asyn
     const item = (await snapshot()).items[0].id;
     await db.query("select public.shopping_save_item($1, null, 'Pears', '', '', 'produce')", [trip]);
     const removed = (await snapshot()).items.find(entry => entry.name === 'Pears').id;
+    const beforeMigration = await snapshot();
+    await db.exec('reset role');
+    await migrate('003_shared_household_members.sql');
+    await as(alice);
+    assert.deepEqual(await snapshot(), beforeMigration);
+    await assert.rejects(db.query('select * from public.household_members'), { code: '42501' });
+    await db.exec('reset role');
+    await db.query('delete from public.household_members where user_id = $1', [bob]);
+    await as(bob);
+    assert.equal((await snapshot()).member, false);
+    await db.exec('reset role');
+    await db.query('insert into public.household_members values ($1)', [bob]);
     await as(outsider);
     assert.deepEqual(await snapshot(), { member: false, tripId: null, items: [], history: [] });
     assert.deepEqual((await db.query('select * from public.shopping_items')).rows, []);
@@ -42,6 +55,7 @@ test('only members can use the shared list; completed trips are immutable', asyn
     await assert.rejects(db.query('select public.shopping_remove_item($1, $2)', [trip, removed]), { code: '42501' });
     await db.exec('reset role; set role anon;');
     await assert.rejects(snapshot(), { code: '42501' });
+    await assert.rejects(db.query('select public.household_is_member()'), { code: '42501' });
 
     await as(bob);
     assert.equal((await snapshot()).items[0].name, 'Lemons');

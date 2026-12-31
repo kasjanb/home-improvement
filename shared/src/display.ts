@@ -1,12 +1,29 @@
-type Theme = 'system' | 'light' | 'dark';
+import { icon } from './icons';
 
-const themeKey = 'shopping-list-pal:theme';
+type Theme = 'system' | 'light' | 'dark';
 
 function isTheme(value: string | null): value is Theme {
   return value === 'system' || value === 'light' || value === 'dark';
 }
 
-export function setupDisplay() {
+export function displaySettings() {
+  return `<details class="display-settings">
+    <summary>${icon('settings', 18)} Display settings ${icon('arrow', 15)}</summary>
+    <div class="display-controls">
+      <label for="theme-choice">Theme</label>
+      <select id="theme-choice">
+        <option value="system">System</option>
+        <option value="light">Light</option>
+        <option value="dark">Dark</option>
+      </select>
+      <button type="button" class="secondary" id="fullscreen-toggle" hidden>${icon('fullscreen', 18)} <span>Full screen</span></button>
+    </div>
+    <p id="iphone-install-hint" hidden>On iPhone, use <strong>Share → Add to Home Screen</strong>, then open the app without browser bars.</p>
+    <p id="display-feedback" class="notice" role="status" hidden></p>
+  </details>`;
+}
+
+export function setupDisplay(themeKey: string) {
   const root = document.documentElement;
   const select = document.querySelector<HTMLSelectElement>('#theme-choice')!;
   const fullscreen = document.querySelector<HTMLButtonElement>('#fullscreen-toggle')!;

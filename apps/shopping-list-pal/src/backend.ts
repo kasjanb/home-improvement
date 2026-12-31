@@ -1,13 +1,5 @@
-import { createClient, type SupabaseClient } from '@supabase/supabase-js';
+import type { SupabaseClient } from '@home-improvement/shared/auth';
 import type { Item, ItemDetails, Snapshot } from './model';
-
-const url = import.meta.env.VITE_SUPABASE_URL;
-const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
-export const client = url && key
-  ? createClient(url, key, {
-    auth: { flowType: 'pkce', storageKey: 'shopping-list-pal-auth' },
-  })
-  : null;
 
 export class ShopError extends Error {
   constructor(message: string, public readonly code: string, public readonly retryable: boolean) {

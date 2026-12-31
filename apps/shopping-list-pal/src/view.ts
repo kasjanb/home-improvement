@@ -1,3 +1,5 @@
+import { displaySettings } from '@home-improvement/shared/display';
+import { icon, svgIcon } from '@home-improvement/shared/icons';
 import { categories, type Category, type Item, type Snapshot, type Trip } from './model';
 
 const paths = {
@@ -5,23 +7,11 @@ const paths = {
   leaf: '<path d="M20 4c-9 0-15 3-15 10a5 5 0 0 0 5 5c7 0 10-6 10-15ZM4 20l9-9"/>',
   fish: '<path d="M3 12s4-6 9-6c4 0 7 6 7 6s-3 6-7 6c-5 0-9-6-9-6Zm15 0 4-3v6l-4-3Z"/><path d="M9 11h.01"/>',
   box: '<path d="M4 8h16v13H4zM3 4h18v4H3zm7 8h4"/>',
-  plus: '<path d="M12 5v14M5 12h14"/>',
-  check: '<path d="m5 12 4 4L19 6"/>',
-  history: '<path d="M4 12a8 8 0 1 1 2 5M4 7v5h5m3-4v4l3 2"/>',
-  list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
-  mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/>',
-  edit: '<path d="m5 15 10-10 4 4-10 10-5 1zm8-8 4 4"/>',
-  trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
-  settings: '<path d="M4 7h16M4 17h16m-11-3v6m6-16v6"/>',
-  fullscreen: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>',
-  arrow: '<path d="m9 6 6 6-6 6"/>',
   finish: '<path d="M5 21V4m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0"/>',
-  logout: '<path d="M10 4H5v16h5m4-4 4-4-4-4m-5 4h9"/>',
 } as const;
 
-export function icon(name: keyof typeof paths, size = 20) {
-  return `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-    stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${paths[name]}</svg>`;
+function shoppingIcon(name: keyof typeof paths, size = 20) {
+  return svgIcon(paths[name], size);
 }
 
 const escaped: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
@@ -33,26 +23,13 @@ export function renderShell(root: HTMLElement) {
   root.innerHTML = `
     <header class="masthead">
       <div class="mast-inner">
-        <div class="brand">${icon('basket', 23)}</div>
+        <div class="brand">${shoppingIcon('basket', 23)}</div>
         <div class="mast-title"><span>THE HOUSEHOLD LIST</span><h1>Shopping List Pal</h1></div>
         <button id="signout" class="signout" type="button" aria-label="Sign out" title="Sign out" hidden>${icon('logout')}</button>
       </div>
     </header>
     <main>
-      <details class="display-settings">
-        <summary>${icon('settings', 18)} Display settings ${icon('arrow', 15)}</summary>
-        <div class="display-controls">
-          <label for="theme-choice">Theme</label>
-          <select id="theme-choice">
-            <option value="system">System</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-          <button type="button" class="secondary" id="fullscreen-toggle" hidden>${icon('fullscreen', 18)} <span>Full screen</span></button>
-        </div>
-        <p id="iphone-install-hint" hidden>On iPhone, use <strong>Share → Add to Home Screen</strong>, then open the app without browser bars.</p>
-        <p id="display-feedback" class="notice" role="status" hidden></p>
-      </details>
+      ${displaySettings()}
       <section id="gate" class="gate">
         <p class="eyebrow">YOUR WEEKLY SHOP</p>
         <h2>One list, two shoppers.</h2>
@@ -96,7 +73,7 @@ export function renderShell(root: HTMLElement) {
             <button type="button" class="quiet remove" id="remove-item" hidden>${icon('trash', 18)} Remove from list</button>
           </form>
           <div id="groups"></div>
-          <button type="button" id="finish" class="secondary finish">${icon('finish', 18)} Finish shopping</button>
+          <button type="button" id="finish" class="secondary finish">${shoppingIcon('finish', 18)} Finish shopping</button>
         </section>
         <section id="history-page" aria-labelledby="history-heading" hidden>
           <section class="summary">
@@ -142,7 +119,7 @@ export function renderItems(el: HTMLElement, items: Item[], editable: boolean, p
     if (!subset.length) return '';
     const { label, icon: symbol } = categories[category];
     return `<section class="category ${category}" aria-labelledby="category-${category}">
-      <header><span class="category-icon">${icon(symbol, 18)}</span><h3 id="category-${category}">${label}</h3>
+      <header><span class="category-icon">${shoppingIcon(symbol, 18)}</span><h3 id="category-${category}">${label}</h3>
       <span class="category-count">${subset.filter(item => item.checked).length} / ${subset.length}</span></header>
       <ul>${subset.map(item => `<li>
         <button type="button" class="item-toggle${item.checked && previous.get(item.id) === false ? ' just-checked' : ''}"
@@ -152,7 +129,7 @@ export function renderItems(el: HTMLElement, items: Item[], editable: boolean, p
         <button type="button" class="edit" aria-label="Edit ${esc(item.name)}" data-edit="${esc(item.id)}"
           data-focus="edit-${esc(item.id)}" ${editable ? '' : 'disabled'}>${icon('edit', 16)} Edit</button>
       </li>`).join('')}</ul></section>`;
-  }).join('') || `<div class="empty"><span>${icon('basket', 25)}</span><h3>Your list is empty</h3><p>Add your first item above to get started.</p></div>`;
+  }).join('') || `<div class="empty"><span>${shoppingIcon('basket', 25)}</span><h3>Your list is empty</h3><p>Add your first item above to get started.</p></div>`;
   if (focused) el.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 

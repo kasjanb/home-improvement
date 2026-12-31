@@ -1,4 +1,4 @@
-import type { RealtimeChannel, SupabaseClient } from '@supabase/supabase-js';
+import type { RealtimeChannel, SupabaseClient } from '@home-improvement/shared/auth';
 import { backend, ShopError } from './backend';
 import type { Item, Snapshot } from './model';
 

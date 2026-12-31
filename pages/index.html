@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#153e32">
+    <meta name="description" content="Small apps for everyday household chores.">
+    <title>Home Improvement</title>
+    <style>
+      :root { color-scheme: light dark; font: 16px/1.5 system-ui, sans-serif; background: #f5f4ed; color: #233a30; }
+      * { box-sizing: border-box; }
+      body { margin: 0; }
+      header { background: #153e32; color: #fffdf3; padding: 26px 18px; }
+      header > div, main { max-width: 620px; margin: auto; }
+      header p, h1, h2 { margin: 0; }
+      h1 { font: bold clamp(2rem, 8vw, 2.8rem)/1.2 Georgia, serif; }
+      main { padding: 24px 18px; }
+      ul { padding: 0; margin: 12px 0; list-style: none; }
+      a { display: block; padding: 16px; border: 1px solid #dedfd3; border-radius: 14px; background: #fffefa; color: #153e32; text-decoration: none; }
+      a:hover strong { text-decoration: underline; }
+      a:focus-visible { outline: 3px solid #377964; outline-offset: 3px; }
+      a span { display: block; color: #52665a; }
+      @media (prefers-color-scheme: dark) {
+        :root { background: #111b17; color: #edf5ef; }
+        a { border-color: #60796c; background: #192821; color: #a7dec4; }
+        a span { color: #b6cbbf; }
+        a:focus-visible { outline-color: #91d6b7; }
+      }
+    </style>
+  </head>
+  <body>
+    <header><div><h1>Home Improvement</h1><p>Small apps for everyday chores.</p></div></header>
+    <main>
+      <h2>Apps</h2>
+      <ul>
+        <li><a href="./shopping-list-pal/"><strong>Shopping List Pal</strong><span>A shared checklist for your weekly grocery shop.</span></a></li>
+      </ul>
+    </main>
+  </body>
+</html>
