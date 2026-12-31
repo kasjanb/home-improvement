@@ -1,0 +1,57 @@
+.mod-important-dates {
+  max-width: 640px;
+  margin-inline: auto;
+  color: var(--ink);
+}
+.mod-important-dates .dates-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.mod-important-dates .dates-toolbar button { flex: none; }
+.mod-important-dates .dates-card,
+.mod-important-dates .dates-section:not(.dates-upcoming) .dates-list {
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.mod-important-dates :is(.dates-gate, .dates-upcoming) { padding: 14px; }
+.mod-important-dates .dates-gate button { margin-top: 8px; }
+.mod-important-dates .dates-section { margin: 0 0 18px; }
+.mod-important-dates .dates-section h2 { font-size: 1.4rem; margin-bottom: 5px; }
+.mod-important-dates .dates-list { list-style: none; margin: 0; padding: 0; }
+.mod-important-dates .dates-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 12px;
+}
+.mod-important-dates .dates-upcoming .dates-row { padding-inline: 0; }
+.mod-important-dates .dates-upcoming .dates-row:last-child { padding-bottom: 0; }
+.mod-important-dates .dates-row + .dates-row { border-top: 1px solid var(--line); }
+.mod-important-dates .dates-details { min-width: 0; overflow-wrap: anywhere; }
+.mod-important-dates .dates-details h3 { font-size: 1rem; }
+.mod-important-dates :is(.dates-details p, .dates-muted, .dates-empty, .dates-toolbar p, #dates-year-hint) {
+  color: var(--muted);
+  font-size: .86rem;
+}
+.mod-important-dates .dates-empty { margin-top: 6px; }
+.mod-important-dates .dates-cue {
+  flex: none;
+  padding: 4px 8px;
+  border-radius: 7px;
+  background: var(--notice-fill);
+  color: var(--notice-ink);
+  font-size: .78rem;
+  font-weight: 750;
+}
+.mod-important-dates .dates-edit { min-height: 44px; }
+.mod-important-dates dialog { max-height: calc(100dvh - 24px); overflow-y: auto; }
+.mod-important-dates fieldset { display: grid; gap: 8px; border: 0; margin: 10px 0; padding: 0; min-inline-size: 0; }
+.mod-important-dates label > :is(input, select) { display: block; margin-top: 3px; }
+.mod-important-dates .dates-pair { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
+.mod-important-dates .dialog-actions { flex-wrap: wrap; }
+.mod-important-dates .notice { margin: 8px 0; overflow-wrap: anywhere; }
