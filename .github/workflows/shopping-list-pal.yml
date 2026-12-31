@@ -1,0 +1,66 @@
+name: Shopping List Pal
+
+on:
+  pull_request:
+    paths: ['apps/shopping-list-pal/**', '.github/workflows/shopping-list-pal.yml']
+  push:
+    branches: [main]
+    paths: ['apps/shopping-list-pal/**', '.github/workflows/shopping-list-pal.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/shopping-list-pal
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/shopping-list-pal/package-lock.json
+      - run: npm ci
+      - run: npm run test:db
+      - run: npx playwright install --with-deps chromium
+      - run: npm test
+      - run: npm run build
+        env:
+          VITE_SUPABASE_URL: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_PUBLISHABLE_KEY }}
+      - name: Require deploy configuration
+        if: github.ref == 'refs/heads/main'
+        env:
+          SUPABASE_URL: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_URL }}
+          SUPABASE_KEY: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [[ -z "$SUPABASE_URL" || "$SUPABASE_KEY" != sb_publishable_* ]]; then
+            echo "::error::Set the Shopping List Pal Pages variables as described in the app README."
+            exit 1
+          fi
+      - name: Prepare Pages site
+        if: github.ref == 'refs/heads/main'
+        run: mkdir -p site/shopping-list-pal && cp -R dist/. site/shopping-list-pal/
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main'
+        with:
+          path: apps/shopping-list-pal/site
+
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency: github-pages
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}shopping-list-pal/
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
