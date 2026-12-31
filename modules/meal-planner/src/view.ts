@@ -1,4 +1,4 @@
-import { limits, type Ingredient, type Recipe, type RecipeDetails } from './model';
+import { limits, maxScanPhotos, type Ingredient, type Recipe, type RecipeDetails } from './model';
 
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string) {
   const node = document.createElement(tag);
@@ -31,7 +31,10 @@ export function renderShell(root: HTMLElement) {
     <section data-meal="library" hidden>
       <div class="meal-toolbar">
         <h2>Recipe library</h2>
-        <button type="button" class="primary" data-meal="add">Add recipe</button>
+        <div class="meal-toolbar-actions">
+          <button type="button" class="secondary" data-meal="scan">Scan a card</button>
+          <button type="button" class="primary" data-meal="add">Add recipe</button>
+        </div>
       </div>
       <p class="notice" role="status" data-meal="library-status" hidden></p>
       <ul class="meal-library" data-meal="recipes"></ul>
@@ -41,6 +44,7 @@ export function renderShell(root: HTMLElement) {
     <dialog aria-labelledby="meal-editor-title" data-meal="editor">
       <h2 id="meal-editor-title" data-meal="meal-editor-title"></h2>
       <form data-meal="form">
+        <p class="notice" role="status" data-meal="edit-note" hidden></p>
         <fieldset data-meal="fields">
           <label>Recipe title<input name="title" maxlength="${limits.title}" required></label>
           <label>Servings<input name="servings" type="number" inputmode="numeric" min="1" max="${limits.servings}" step="1" required></label>
@@ -69,6 +73,18 @@ export function renderShell(root: HTMLElement) {
       <div class="dialog-actions">
         <button type="button" class="secondary" data-meal="delete-cancel" autofocus>Cancel</button>
         <button type="button" class="danger" data-meal="delete">Delete recipe</button>
+      </div>
+    </dialog>
+    <dialog aria-labelledby="meal-scan-title" data-meal="scan-dialog">
+      <h2 id="meal-scan-title">Scan a recipe card</h2>
+      <p class="meal-muted">Photograph the front and back of the card (up to ${maxScanPhotos} photos). The photos go to Google Gemini only to read them. Location and other hidden photo details are removed first, and photos aren’t kept.</p>
+      <ul class="meal-scan-photos" data-scan="photos"></ul>
+      <input type="file" accept="image/*" multiple hidden aria-hidden="true" tabindex="-1" data-meal="scan-file">
+      <p class="notice" role="status" data-scan="status" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" class="secondary" data-scan="cancel">Cancel</button>
+        <button type="button" class="secondary" data-scan="add">Choose photos</button>
+        <button type="button" class="primary" data-scan="read">Read card</button>
       </div>
     </dialog>`;
 }
@@ -241,13 +257,13 @@ export function recipeEditor(form: HTMLFormElement, ingredientRows: HTMLElement,
   addStep.onclick = () => appendStep('', true);
 
   return {
-    populate(recipe: Recipe | null) {
+    populate(recipe: RecipeDetails | null) {
       title.value = recipe?.title ?? '';
       servings.value = String(recipe?.servings ?? 2);
       ingredientRows.replaceChildren();
       stepRows.replaceChildren();
-      (recipe?.ingredients ?? [empty]).forEach(value => appendIngredient(value));
-      (recipe?.steps ?? ['']).forEach(value => appendStep(value));
+      (recipe?.ingredients.length ? recipe.ingredients.slice(0, limits.rows) : [empty]).forEach(value => appendIngredient(value));
+      (recipe?.steps.length ? recipe.steps.slice(0, limits.rows) : ['']).forEach(value => appendStep(value));
       refresh(ingredientRows, 'ingredient', addIngredient);
       refresh(stepRows, 'step', addStep);
     },

@@ -84,3 +84,17 @@
 }
 .mod-meal-planner textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
 .mod-meal-planner [data-meal=retry] { margin-top: 8px; }
+.mod-meal-planner .meal-toolbar-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.mod-meal-planner .meal-scan-photos { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 8px; }
+.mod-meal-planner .meal-scan-photos li { display: grid; gap: 6px; justify-items: start; }
+.mod-meal-planner .meal-scan-photos canvas {
+  display: block;
+  max-width: 100%;
+  max-height: 38vh;
+  width: auto;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft);
+}
+.mod-meal-planner form > .notice { margin: 10px 0 0; }

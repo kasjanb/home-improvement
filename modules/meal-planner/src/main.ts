@@ -1,6 +1,7 @@
 import type { ModuleSession, MountedModule } from '@home-improvement/shared/module';
 import { loadRecipes, MealError, removeRecipe, saveRecipe } from './backend';
-import { limits, type Recipe } from './model';
+import { limits, type Recipe, type RecipeDetails } from './model';
+import { cardScanner } from './scan';
 import { transferIngredients } from './shopping';
 import { message, recipeEditor, renderDetail, renderLibrary, renderShell } from './view';
 import './style.css';
@@ -20,6 +21,12 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   const form = el<HTMLFormElement>('form');
   const fields = el<HTMLFieldSetElement>('fields');
   const draft = recipeEditor(form, el('ingredients'), el('steps'), button('add-ingredient'), button('add-step'));
+  const scanDialog = el<HTMLDialogElement>('scan-dialog');
+  const scanner = cardScanner(scanDialog, el<HTMLInputElement>('scan-file'), {
+    client,
+    online: () => online() && !!recipes,
+    scanned: details => openEditor(null, details),
+  });
   let mounted = true;
   let authenticated = session.authenticated;
   let busy = false;
@@ -131,6 +138,8 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     button('delete').disabled = busy || !online() || !recipes;
     button('edit-cancel').disabled = busy;
     button('delete-cancel').disabled = busy;
+    button('scan').disabled = busy || !online() || !recipes;
+    scanner.refresh();
   }
 
   async function refresh() {
@@ -177,12 +186,13 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     }
   }
 
-  function openEditor(recipe: Recipe | null) {
+  function openEditor(recipe: Recipe | null, scanned?: RecipeDetails) {
     if (!online() || !recipes || busy) return;
     editing = recipe?.id ?? null;
-    el('meal-editor-title').textContent = recipe ? 'Edit recipe' : 'Add recipe';
+    el('meal-editor-title').textContent = recipe ? 'Edit recipe' : scanned ? 'Check scanned recipe' : 'Add recipe';
     fields.hidden = false;
-    draft.populate(recipe);
+    draft.populate(recipe ?? scanned ?? null);
+    message(el('edit-note'), scanned ? 'Read from your photos and not saved yet. Check each line against the card, then save.' : '');
     message(el('edit-error'), '');
     editor.showModal();
   }
@@ -249,6 +259,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     dialog.oncancel = event => { if (busy) event.preventDefault(); };
   }
   button('add').onclick = () => openEditor(null);
+  button('scan').onclick = () => scanner.open();
   button('retry').onclick = button('refresh').onclick = () => void refresh();
   const reconnect = () => void refresh();
   window.addEventListener('online', reconnect);
@@ -263,6 +274,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     pending: () => 0,
     unmount() {
       mounted = false;
+      scanDialog.close();
       window.removeEventListener('online', reconnect);
       window.removeEventListener('offline', reconnect);
       root.classList.remove('mod-meal-planner');

@@ -16,7 +16,11 @@ const sample: Recipe = {
 };
 
 async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item[] = []) {
-  const state = { recipes, items, tripId: 'trip-1', failItem: '', failRecipe: false, schemaReady: true };
+  const state = {
+    recipes, items, tripId: 'trip-1', failItem: '', failRecipe: false, schemaReady: true,
+    scans: [] as { kind: string; images: { mime_type: string; data: string }[] }[],
+    scanReply: { status: 200, body: {} as unknown },
+  };
   const authUser = { id: user, email: 'recipe-test@example.com', aud: 'authenticated', user_metadata: {}, app_metadata: {} };
   const expires = Math.floor(Date.now() / 1000) + 86400;
   const claims = Buffer.from(JSON.stringify({ exp: expires, sub: user, role: 'authenticated' })).toString('base64url');
@@ -35,6 +39,10 @@ async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item
     if (verb === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.pathname === '/auth/v1/user') return reply(authUser);
     if (name === 'household_is_member') return reply(true);
+    if (url.pathname === '/functions/v1/scan-receipt') {
+      state.scans.push(request.postDataJSON());
+      return reply(state.scanReply.body, state.scanReply.status);
+    }
     if (name === 'meal_planner_recipes') {
       if (!state.schemaReady) return reply({ code: 'PGRST205', message: 'Table not found' }, 404);
       if (verb === 'GET') return reply(recipes);
@@ -175,4 +183,64 @@ test('shows setup and offline states and renders the phone view in both themes',
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(sample.title);
   await context.setOffline(false);
   await expect(page.getByRole('heading', { name: sample.title })).toBeVisible();
+});
+
+test('scans a card photo into an unsaved draft that is saved only after review', async ({ context, page }) => {
+  const state = await stub(context);
+  await page.goto('./#/meal-planner');
+  await page.getByRole('button', { name: 'Scan a card' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Scan a recipe card' });
+  await expect(dialog.getByRole('button', { name: 'Read card' })).toBeDisabled();
+  const card = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 900;
+    canvas.height = 640;
+    const ctx = canvas.getContext('2d')!;
+    ctx.fillStyle = '#fff8ec';
+    ctx.fillRect(0, 0, 900, 640);
+    ctx.fillStyle = '#e4002b';
+    ctx.fillRect(0, 0, 900, 90);
+    ctx.fillStyle = '#222';
+    ctx.font = 'bold 44px Georgia';
+    ctx.fillText('Sticky Teriyaki Salmon', 40, 170);
+    ctx.font = '26px sans-serif';
+    ['150g basmati rice', '2 salmon fillets', '1 pak choi', '30ml teriyaki sauce'].forEach((line, i) => ctx.fillText(line, 40, 250 + i * 50));
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.locator('[data-meal="scan-file"]').setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: Buffer.from(card, 'base64') });
+  await expect(dialog.getByRole('img', { name: 'Card photo 1' })).toBeVisible();
+  const dir = process.env.MEAL_SCREENSHOTS;
+  if (dir) await page.screenshot({ path: join(dir, 'meal-planner-scan-phone.png'), animations: 'disabled' });
+
+  state.scanReply = { status: 429, body: { error: 'daily_limit', message: 'Today’s scans are used up. Type the recipe instead, or scan again tomorrow.' } };
+  await dialog.getByRole('button', { name: 'Read card' }).click();
+  await expect(dialog.getByRole('status')).toContainText('Today’s scans are used up');
+
+  state.scanReply = { status: 200, body: { scans_left: 17, recipe: {
+    title: 'Sticky Teriyaki Salmon', servings: null,
+    ingredients: [{ name: 'Basmati rice', quantity: '150g', variant: '' }, { name: 'Salmon fillets', quantity: '2', variant: 'skin-on' }],
+    steps: ['Rinse the rice and simmer for 12 min.', 'Glaze the salmon with teriyaki and roast for 10 min.'],
+  } } };
+  await dialog.getByRole('button', { name: 'Read card' }).click();
+  const editor = page.getByRole('dialog', { name: 'Check scanned recipe' });
+  await expect(editor.getByText('not saved yet')).toBeVisible();
+  await expect(editor.getByLabel('Recipe title')).toHaveValue('Sticky Teriyaki Salmon');
+  await expect(editor.getByLabel('Servings')).toHaveValue('2');
+  await expect(editor.getByLabel('Ingredient name')).toHaveCount(2);
+  await expect(editor.getByLabel('Instructions').nth(1)).toHaveValue('Glaze the salmon with teriyaki and roast for 10 min.');
+  expect(state.scans).toHaveLength(2);
+  for (const sent of state.scans) {
+    expect(sent.kind).toBe('recipe_card');
+    expect(sent.images).toHaveLength(1);
+    // Re-encoded on the phone, so the original file and its hidden details are never sent.
+    expect(sent.images[0].mime_type).toBe('image/jpeg');
+    expect(sent.images[0].data).not.toBe(card);
+  }
+  expect(state.recipes).toEqual([]);
+  if (dir) await page.screenshot({ path: join(dir, 'meal-planner-scan-review-phone.png'), animations: 'disabled' });
+
+  await editor.getByLabel('Servings').fill('4');
+  await editor.getByRole('button', { name: 'Save recipe' }).click();
+  await expect(page.getByRole('heading', { name: 'Sticky Teriyaki Salmon' })).toBeVisible();
+  expect(state.recipes.map(({ title, servings, ingredients }) => [title, servings, ingredients.length])).toEqual([['Sticky Teriyaki Salmon', 4, 2]]);
 });

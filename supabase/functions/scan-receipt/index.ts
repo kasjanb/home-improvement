@@ -1,9 +1,11 @@
 // Shopping List Pal: reads a receipt photo with Google Gemini and returns structured line items.
+// Meal Planner: with `kind: 'recipe_card'`, reads printed recipe card photos (e.g. Gousto) instead.
 //
 // Deploy as the Supabase Edge Function `scan-receipt`. The Gemini key lives only in the
-// function secret GEMINI_API_KEY. Only the receipt images and fixed instructions are sent to
-// Google: no name, email, user ID or household details. Images and receipt text are never
-// stored or logged. Self-contained so it can be pasted into the Supabase dashboard editor.
+// function secret GEMINI_API_KEY. Only the images and fixed instructions are sent to
+// Google: no name, email, user ID or household details. Images and scanned text are never
+// stored or logged. Both kinds share each member's daily scan allowance.
+// Self-contained so it can be pasted into the Supabase dashboard editor.
 
 export interface Env {
   GEMINI_API_KEY?: string;
@@ -44,6 +46,15 @@ export interface Receipt {
   adjustments: ReceiptAdjustment[];
 }
 
+export type ScanKind = 'receipt' | 'recipe_card';
+
+export interface RecipeCard {
+  title: string;
+  servings: number | null;
+  ingredients: { name: string; quantity: string; variant: string }[];
+  steps: string[];
+}
+
 export const DEFAULT_MODEL = 'gemini-3.8-flash';
 export const MAX_IMAGES = 3;
 /** Base64 characters per image (about 4 MB decoded); the app sends about 1 MB per photo. */
@@ -73,6 +84,43 @@ Rules:
   store address, staff and till numbers, barcodes and adverts.
 - store is the retailer name; date is the purchase date as YYYY-MM-DD; use null if not readable.
 - Set uncertain to true for any item whose label, quantity or amount you can't read confidently. Never guess a missing line.`;
+
+const CARD_PROMPT = `You read photos of one printed recipe card (usually a Gousto card) and return the recipe as JSON.
+The photos may show the front and back of the same card: combine them and list everything once.
+Rules:
+- title is the recipe name as printed, without marketing taglines.
+- servings is the number of people the ingredient quantities are for. If the card lists quantities for several
+  portion sizes (e.g. 2 and 4 people), use the smallest portion size and its quantities. Use null if not printed.
+- ingredients: every ingredient in printed order, including any "store cupboard" or "basics you'll need" items.
+  name is the plain ingredient (e.g. "Chicken breast"). quantity is the printed amount with its unit (e.g. "250g",
+  "2", "1 tbsp"), or "" if none. variant is extra description such as "free-range", "diced", "tinned", or "".
+- steps: each numbered cooking step as one string, in order, with the printed instructions in full.
+  Leave out step numbers, photo captions, allergen and nutrition tables, and adverts.
+- Copy text exactly as printed. Never invent an ingredient, amount or step you can't read; leave it out.`;
+
+// Lengths are enforced by cleanRecipeCard rather than the schema.
+const cardText = (description: string) => ({ type: 'string', description });
+export const CARD_SCHEMA = {
+  type: 'object',
+  properties: {
+    title: cardText('Recipe name'),
+    servings: { type: ['integer', 'null'], minimum: 1, maximum: 999, description: 'People the quantities serve' },
+    ingredients: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: {
+          name: cardText('Ingredient, e.g. Chicken breast'),
+          quantity: cardText('Amount with unit, e.g. 250g, or empty'),
+          variant: cardText('Extra description, e.g. diced, or empty'),
+        },
+        required: ['name', 'quantity', 'variant'],
+      },
+    },
+    steps: { type: 'array', items: cardText('One cooking step') },
+  },
+  required: ['title', 'servings', 'ingredients', 'steps'],
+};
 
 const money = { type: 'integer', minimum: 0, maximum: 10_000_000 };
 export const RECEIPT_SCHEMA = {
@@ -168,6 +216,25 @@ export function cleanReceipt(raw: unknown): Receipt {
   return { store: text(data.store, 60) || null, date, total_pence: pence(data.total_pence), items, adjustments };
 }
 
+/** Keeps only well-formed recipe fields, within the Meal Planner database limits. */
+export function cleanRecipeCard(raw: unknown): RecipeCard {
+  const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const list = (value: unknown) => (Array.isArray(value) ? value : []).slice(0, 100);
+  const servings = typeof data.servings === 'number' ? Math.round(data.servings) : NaN;
+  const ingredients = list(data.ingredients).flatMap(entry => {
+    const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+    const name = text(item.name, 100);
+    return name ? [{ name, quantity: text(item.quantity, 24), variant: text(item.variant, 80) }] : [];
+  });
+  const steps = list(data.steps).map(step => text(step, 4000).replace(/^(?:step\s*\d+|\d+[.):])\s*/i, '')).filter(Boolean);
+  return {
+    title: text(data.title, 120),
+    servings: servings >= 1 && servings <= 999 ? servings : null,
+    ingredients,
+    steps,
+  };
+}
+
 function corsHeaders(request: Request, env: Env): Record<string, string> {
   const configured = env.ALLOWED_ORIGINS?.split(',').map(origin => origin.trim()).filter(Boolean);
   const allowed = configured?.length ? configured : DEFAULT_ORIGINS;
@@ -178,6 +245,13 @@ function corsHeaders(request: Request, env: Env): Record<string, string> {
     'access-control-allow-methods': 'POST, OPTIONS',
     vary: 'origin',
   };
+}
+
+function readKind(body: unknown): ScanKind {
+  const kind = (body as { kind?: unknown } | null)?.kind;
+  if (kind === undefined || kind === 'receipt') return 'receipt';
+  if (kind === 'recipe_card') return kind;
+  throw new Failure(400, 'bad_request', 'Unknown scan type.');
 }
 
 function readImages(body: unknown) {
@@ -206,9 +280,10 @@ function publishableKey(env: Env) {
 }
 
 /** Uses one of today's scans with the caller's own session; this also proves household membership. */
-async function useAllowance(request: Request, env: Env, fetcher: Fetch) {
+async function useAllowance(request: Request, env: Env, fetcher: Fetch, kind: ScanKind) {
+  const card = kind === 'recipe_card';
   const key = request.headers.get('apikey') || env.SUPABASE_ANON_KEY || publishableKey(env);
-  if (!env.SUPABASE_URL || !key) throw new Failure(503, 'not_configured', 'Receipt scanning isn’t set up yet.');
+  if (!env.SUPABASE_URL || !key) throw new Failure(503, 'not_configured', card ? 'Card scanning isn’t set up yet.' : 'Receipt scanning isn’t set up yet.');
   const response = await fetcher(`${env.SUPABASE_URL.replace(/\/$/, '')}/rest/v1/rpc/shopping_scan_allowance`, {
     method: 'POST',
     headers: { authorization: request.headers.get('authorization')!, apikey: key, 'content-type': 'application/json' },
@@ -217,18 +292,25 @@ async function useAllowance(request: Request, env: Env, fetcher: Fetch) {
   const result = await response.json().catch(() => null) as { code?: string; message?: string } | number | null;
   if (response.ok && typeof result === 'number') return result;
   const problem = result && typeof result === 'object' ? result : {};
-  if (problem.code === 'SL008') throw new Failure(429, 'daily_limit', problem.message || 'Today’s receipt scans are used up.');
+  if (problem.code === 'SL008') {
+    throw new Failure(429, 'daily_limit', card ? 'Today’s scans are used up. Type the recipe instead, or scan again tomorrow.'
+      : problem.message || 'Today’s receipt scans are used up.');
+  }
   if (problem.code === 'PGRST202' || problem.code === '42883') {
     throw new Failure(503, 'migration_missing', 'Receipt scanning needs the receipt database update (migration 013).');
   }
   if (response.status === 401 || problem.code === 'PGRST301' || problem.code === 'PGRST303') {
-    throw new Failure(401, 'signed_out', 'Sign in again to scan receipts.');
+    throw new Failure(401, 'signed_out', card ? 'Sign in again to scan cards.' : 'Sign in again to scan receipts.');
   }
-  if (problem.code === '42501' || response.status === 403) throw new Failure(403, 'not_member', 'Only approved household members can scan receipts.');
+  if (problem.code === '42501' || response.status === 403) {
+    throw new Failure(403, 'not_member', card ? 'Only approved household members can scan cards.' : 'Only approved household members can scan receipts.');
+  }
   throw new Failure(502, 'backend_error', 'Couldn’t check your scan allowance. Try again.');
 }
 
-async function askGemini(images: { mime_type: string; data: string }[], env: Env, fetcher: Fetch) {
+async function askGemini(images: { mime_type: string; data: string }[], env: Env, fetcher: Fetch, kind: ScanKind = 'receipt') {
+  const card = kind === 'recipe_card';
+  const retry = card ? 'Try again, or type the recipe.' : 'Try again, or type the total.';
   const model = (env.GEMINI_MODEL || DEFAULT_MODEL).trim();
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
@@ -239,29 +321,37 @@ async function askGemini(images: { mime_type: string; data: string }[], env: Env
       signal: controller.signal,
       headers: { 'x-goog-api-key': env.GEMINI_API_KEY!, 'content-type': 'application/json' },
       body: JSON.stringify({
-        contents: [{ role: 'user', parts: [{ text: PROMPT }, ...images.map(image => ({ inline_data: image }))] }],
-        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseJsonSchema: RECEIPT_SCHEMA },
+        contents: [{ role: 'user', parts: [{ text: card ? CARD_PROMPT : PROMPT }, ...images.map(image => ({ inline_data: image }))] }],
+        generationConfig: { temperature: 0, responseMimeType: 'application/json', responseJsonSchema: card ? CARD_SCHEMA : RECEIPT_SCHEMA },
       }),
     });
   } catch {
-    throw new Failure(504, 'scan_timeout', 'Reading the receipt took too long. Try again, or type the total.');
+    throw new Failure(504, 'scan_timeout', `Reading the ${card ? 'card' : 'receipt'} took too long. ${retry}`);
   } finally {
     clearTimeout(timer);
   }
-  if (response.status === 429) throw new Failure(429, 'provider_busy', 'The receipt reader is busy. Wait a minute and try again.');
+  if (response.status === 429) throw new Failure(429, 'provider_busy', `The ${card ? 'card' : 'receipt'} reader is busy. Wait a minute and try again.`);
   if (!response.ok) {
     // Status only: the provider's error body could echo request content.
     console.error(`scan-receipt: Gemini returned ${response.status}`);
-    throw new Failure(502, 'scan_failed', 'Couldn’t read the receipt. Try again, or type the total.');
+    throw new Failure(502, 'scan_failed', `Couldn’t read the ${card ? 'card' : 'receipt'}. ${retry}`);
   }
   const body = await response.json().catch(() => null) as
     { candidates?: { content?: { parts?: { text?: string; thought?: boolean }[] } }[] } | null;
   const answer = body?.candidates?.[0]?.content?.parts?.filter(part => !part.thought).map(part => part.text ?? '').join('') ?? '';
+  let parsed: unknown;
   try {
-    return cleanReceipt(JSON.parse(answer));
+    parsed = JSON.parse(answer);
   } catch {
-    throw new Failure(502, 'scan_failed', 'Couldn’t read the receipt. Try a clearer photo, or type the total.');
+    throw new Failure(502, 'scan_failed', card ? 'Couldn’t read the card. Try a clearer photo, or type the recipe.'
+      : 'Couldn’t read the receipt. Try a clearer photo, or type the total.');
   }
+  if (!card) return cleanReceipt(parsed);
+  const recipe = cleanRecipeCard(parsed);
+  if (!recipe.title && !recipe.ingredients.length && !recipe.steps.length) {
+    throw new Failure(422, 'nothing_found', 'No recipe was found in the photos. Try a clearer photo of the card.');
+  }
+  return recipe;
 }
 
 export async function handleRequest(request: Request, env: Env, fetcher: Fetch = fetch): Promise<Response> {
@@ -287,10 +377,11 @@ export async function handleRequest(request: Request, env: Env, fetcher: Fetch =
     } catch {
       throw new Failure(400, 'bad_request', 'The request could not be read.');
     }
+    const kind = readKind(body);
     const images = readImages(body);
-    const scansLeft = await useAllowance(request, env, fetcher);
-    const receipt = await askGemini(images, env, fetcher);
-    return reply(200, { receipt, scans_left: scansLeft });
+    const scansLeft = await useAllowance(request, env, fetcher, kind);
+    const result = await askGemini(images, env, fetcher, kind);
+    return reply(200, kind === 'recipe_card' ? { recipe: result, scans_left: scansLeft } : { receipt: result, scans_left: scansLeft });
   } catch (error) {
     if (error instanceof Failure) return reply(error.status, { error: error.code, message: error.message });
     console.error('scan-receipt: unexpected failure');
