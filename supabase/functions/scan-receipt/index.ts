@@ -86,16 +86,26 @@ Rules:
 - Set uncertain to true for any item whose label, quantity or amount you can't read confidently. Never guess a missing line.`;
 
 const CARD_PROMPT = `You read photos of one printed recipe card (usually a Gousto card) and return the recipe as JSON.
-The photos may show the front and back of the same card: combine them and list everything once.
+The photos usually show both sides of the card: one side has the title and ingredients, the other the numbered cooking steps.
+Photos may be sideways or upside down. Combine all photos and list everything once.
 Rules:
-- title is the recipe name as printed, without marketing taglines.
-- servings is the number of people the ingredient quantities are for. If the card lists quantities for several
-  portion sizes (e.g. 2 and 4 people), use the smallest portion size and its quantities. Use null if not printed.
-- ingredients: every ingredient in printed order, including any "store cupboard" or "basics you'll need" items.
-  name is the plain ingredient (e.g. "Chicken breast"). quantity is the printed amount with its unit (e.g. "250g",
-  "2", "1 tbsp"), or "" if none. variant is extra description such as "free-range", "diced", "tinned", or "".
-- steps: each numbered cooking step as one string, in order, with the printed instructions in full.
-  Leave out step numbers, photo captions, allergen and nutrition tables, and adverts.
+- title is the recipe name as printed, in full, without times, codes or taglines.
+- servings is the number of people the ingredient amounts are for:
+  - Older cards say "Ingredients for 2 [Double for 4 people]": servings is 2 and use the amounts as printed.
+  - Newer cards have a table with columns such as x2, x3 and x4: servings is 2 and use only the x2 column.
+  - Otherwise use the smallest portion size printed, or null if none is printed.
+- ingredients: every ingredient in printed order. Then add each item from the "You need" line (e.g. salt, pepper,
+  olive oil, flour) as its own ingredient with an empty quantity, ignoring "(or dietary alternatives)".
+  - quantity is the printed amount with its unit, moved out of the name, e.g. "2", "120g", "15ml", "1tsp",
+    "2 x 150g", "0.5tbsp & 1tbsp"; or "" if none.
+  - name is the ingredient without the amount and without allergen codes such as A1, A7 or "A10, A12",
+    e.g. "British rump pavé steaks", "Dijon mustard".
+  - variant is "" unless the card prints a separate description that isn't part of the product name.
+- steps: one string per numbered step, in order. Keep each printed line or sentence of that step on its own line,
+  separated by a newline. Keep the wording exactly, including bracketed plurals such as "carrot[s]".
+  Leave out the step numbers and the "Instructions for 2 [for 4]" heading.
+- Leave out nutrition tables, allergen lists, special equipment, QR code and Spotify text, "Remember to wash" notes,
+  cooking times, recipe codes, "Printed sustainably" and photo captions.
 - Copy text exactly as printed. Never invent an ingredient, amount or step you can't read; leave it out.`;
 
 // Lengths are enforced by cleanRecipeCard rather than the schema.
@@ -223,10 +233,14 @@ export function cleanRecipeCard(raw: unknown): RecipeCard {
   const servings = typeof data.servings === 'number' ? Math.round(data.servings) : NaN;
   const ingredients = list(data.ingredients).flatMap(entry => {
     const item = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
-    const name = text(item.name, 100);
+    // Gousto prints allergen codes after names, e.g. "Dijon mustard A10, A12".
+    const name = text(item.name, 100).replace(/(?:[\s,]+A\d{1,2})+$/, '').trim();
     return name ? [{ name, quantity: text(item.quantity, 24), variant: text(item.variant, 80) }] : [];
   });
-  const steps = list(data.steps).map(step => text(step, 4000).replace(/^(?:step\s*\d+|\d+[.):])\s*/i, '')).filter(Boolean);
+  // Keeps the printed lines of each step, tidying the spaces within each line.
+  const steps = list(data.steps).map(step => (typeof step === 'string' ? step : '').split(/\r?\n/)
+    .map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')
+    .replace(/^(?:step\s*\d+|\d+[.):])\s*/i, '').slice(0, 4000).trim()).filter(Boolean);
   return {
     title: text(data.title, 120),
     servings: servings >= 1 && servings <= 999 ? servings : null,

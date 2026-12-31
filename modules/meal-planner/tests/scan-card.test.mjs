@@ -60,6 +60,30 @@ test('reads a recipe card with only the photos and card instructions sent to Gem
   }
 });
 
+test('keeps each step’s printed lines and drops Gousto allergen codes from names', async () => {
+  // Shaped like Gemini's answer for a real older-style card (Chicken Schnitzel Burger).
+  const { fetcher } = stub({
+    title: 'Chicken Schnitzel Burger With Chips And Apple & Dill Slaw',
+    servings: 2,
+    ingredients: [
+      { name: 'panko breadcrumbs A1', quantity: '30g', variant: '' },
+      { name: 'Dijon mustard A10, A12', quantity: '18g', variant: '' },
+      { name: 'brioche style buns A1', quantity: '2', variant: '' },
+      { name: 'pepper', quantity: '', variant: '' },
+    ],
+    steps: [
+      'Preheat the oven to 220°C/200°C (fan)/gas 7\n  Cut the potatoes   (skins on) into thin chips\n\nGive everything a good mix up',
+      '2. Tap, tail, peel and grate the carrot[s]',
+    ],
+  });
+  const { recipe } = await (await handleRequest(scan({ kind: 'recipe_card', images: [photo, photo] }), env, fetcher)).json();
+  assert.deepEqual(recipe.ingredients.map(item => item.name), ['panko breadcrumbs', 'Dijon mustard', 'brioche style buns', 'pepper']);
+  assert.deepEqual(recipe.steps, [
+    'Preheat the oven to 220°C/200°C (fan)/gas 7\nCut the potatoes (skins on) into thin chips\nGive everything a good mix up',
+    'Tap, tail, peel and grate the carrot[s]',
+  ]);
+});
+
 test('rejects unknown kinds, empty results and over-limit scans with card wording', async () => {
   const unknown = stub({});
   const bad = await handleRequest(scan({ kind: 'menu', images: [photo] }), env, unknown.fetcher);
