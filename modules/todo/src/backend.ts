@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@home-improvement/shared/auth';
-import type { Snapshot, TaskDetails } from './model';
+import type { Snapshot, Task, TaskDetails } from './model';
 
 export class TodoError extends Error {
   constructor(message: string, public readonly code: string, public readonly retryable: boolean) {
@@ -17,22 +17,15 @@ export function backend(db: SupabaseClient) {
     assertSuccess(error, status);
     return data as T;
   };
+  const taskArgs = (details: TaskDetails) => ({
+    p_personal: details.personal, p_title: details.title, p_due_date: details.dueDate,
+    p_due_time: details.dueTime, p_notes: details.notes, p_repeat_days: details.repeatDays,
+  });
   return {
     snapshot: () => call<Snapshot>('todo_snapshot'),
-    async save(task: string | null, details: TaskDetails) {
-      const args = {
-        p_task: task, p_personal: details.personal, p_title: details.title,
-        p_due_date: details.dueDate, p_due_time: details.dueTime,
-      };
-      try {
-        return await call<string>('todo_save_task', { ...args, p_notes: details.notes });
-      } catch (error) {
-        // Until migration 005 runs, only the version without notes exists.
-        if (!(error instanceof TodoError) || error.code !== 'PGRST202') throw error;
-        if (details.notes) throw new TodoError('Notes need the latest To Do database update. Ask the owner to run it.', 'TD_NOTES', false);
-        return call<string>('todo_save_task', args);
-      }
-    },
+    create: (id: string, at: string, details: TaskDetails) =>
+      call<Task | null>('todo_create_task', { ...taskArgs(details), p_id: id, p_created_at: at }),
+    save: (task: string, details: TaskDetails) => call<string>('todo_edit_task', { ...taskArgs(details), p_task: task }),
     setDone: (task: string, done: boolean, at: string) => call('todo_set_done', { p_task: task, p_done: done, p_at: at }),
     archive: (task: string) => call('todo_archive', { p_task: task }),
     archiveDone: (personal: boolean) => call<number>('todo_archive_done', { p_personal: personal }),

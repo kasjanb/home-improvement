@@ -35,8 +35,11 @@ async function signOut(page: Page) {
 // 10:00 on New Year's Eve in the test time zone (Europe/London).
 const now = new Date('2026-12-31T10:00:00Z');
 
-function fakeHousehold(options: { beforeNotes?: boolean } = {}) {
+function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateResponse?: boolean } = {}) {
   const tasks: Task[] = [];
+  const receipts = new Set<string>();
+  const spawned = new Set<string>();
+  const createAttempts: string[] = [];
   const channels = new Set<Channel>();
   const notify = (table = 'todo_tasks') => channels.forEach(channel => channel(table));
   const visible = (task: Task, me: string) => task.owner_id === null || task.owner_id === me;
@@ -52,7 +55,7 @@ function fakeHousehold(options: { beforeNotes?: boolean } = {}) {
     return task;
   };
   return {
-    tasks, add,
+    tasks, add, createAttempts,
     find: (title: string) => tasks.find(task => task.title === title),
     async connect(context: BrowserContext, who: Who = 'alice') {
       const me = people[who].id;
@@ -111,11 +114,18 @@ function fakeHousehold(options: { beforeNotes?: boolean } = {}) {
         const payload = request.postDataJSON();
         const task = tasks.find(task => task.id === payload.p_task && visible(task, me));
         const stamp = new Date().toISOString();
-        if (rpc === 'todo_save_task') {
-          // Before migration 006, PostgREST can't find the version that takes notes.
-          if (options.beforeNotes && 'p_notes' in payload) return reply({ code: 'PGRST202', message: 'Could not find the function' }, 404);
-          const details = { notes: 'p_notes' in payload ? payload.p_notes : task?.notes ?? null, title: payload.p_title, owner_id: payload.p_personal ? me : null, due_date: payload.p_due_date, due_time: payload.p_due_time ? `${payload.p_due_time}:00` : null };
-          if (!payload.p_task) return reply(add('', { who, ...details }).id);
+        if (rpc === 'todo_create_task' || rpc === 'todo_edit_task') {
+          if (options.waitingForMigration) return reply({ code: 'PGRST202', message: 'Could not find the function' }, 404);
+          const details = { notes: payload.p_notes, title: payload.p_title, owner_id: payload.p_personal ? me : null, due_date: payload.p_due_date, due_time: payload.p_due_time ? `${payload.p_due_time}:00` : null, repeat_days: payload.p_repeat_days };
+          if (rpc === 'todo_create_task') {
+            createAttempts.push(payload.p_id);
+            if (!receipts.has(payload.p_id)) {
+              receipts.add(payload.p_id);
+              add('', { who, ...details, id: payload.p_id, created_at: payload.p_created_at });
+              if (options.loseCreateResponse) return route.abort('failed');
+            }
+            return reply(tasks.find(task => task.id === payload.p_id && visible(task, me) && !task.archived_at) ?? null);
+          }
           if (!task) return reply({ code: 'TD001', message: 'This task is no longer available' }, 400);
           Object.assign(task, details);
         } else if (rpc === 'todo_archive_done') {
@@ -128,7 +138,16 @@ function fakeHousehold(options: { beforeNotes?: boolean } = {}) {
         } else if (rpc === 'todo_set_done') {
           if (task.archived_at) return reply({ code: 'TD002', message: 'Archived' }, 400);
           if (!payload.p_done) Object.assign(task, { done_at: null, done_by: null });
-          else if (!task.done_at) Object.assign(task, { done_at: payload.p_at, done_by: me });
+          else if (!task.done_at) {
+            Object.assign(task, { done_at: payload.p_at, done_by: me });
+            if (task.repeat_days && !spawned.has(task.id)) {
+              spawned.add(task.id);
+              const due = new Date(`${task.due_date}T00:00:00Z`);
+              due.setUTCDate(due.getUTCDate() + task.repeat_days);
+              add(task.title, { who, owner_id: task.owner_id, notes: task.notes, due_time: task.due_time,
+                repeat_days: task.repeat_days, due_date: due.toISOString().slice(0, 10) });
+            }
+          }
         } else if (rpc === 'todo_archive') {
           if (!task.done_at) return reply({ code: 'TD004', message: 'Cross off a task before archiving it' }, 400);
           Object.assign(task, { archived_at: stamp, archived_by: me });
@@ -207,6 +226,10 @@ test('archives one or all crossed-off tasks into history and deletes with confir
   await open(page);
 
   await expect(page.getByText('1 to do · 3 done')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Archive Clean the oven' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Edit Clean the oven' }).click();
+  await expect(page.getByRole('dialog').getByRole('button', { name: 'Archive' })).toBeHidden();
+  await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByText('Crossed-off tasks stay here until you archive them.')).toBeVisible();
   await page.getByRole('button', { name: 'Archive Mow the lawn' }).click();
   await expect(page.getByText('Archived “Mow the lawn”. You’ll find it in History.')).toBeVisible();
@@ -308,7 +331,7 @@ test('keeps offline ticks with their tap time', async ({ context, page }) => {
   await page.reload();
   await expect(row(page, 'Defrost the freezer')).toHaveAttribute('aria-pressed', 'true');
   await expect(row(page, 'Defrost the freezer')).toContainText('Done 10:00 · you');
-  await expect(page.getByRole('button', { name: 'Add task' })).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Add task' })).toBeEnabled();
   await context.setOffline(false);
   await expect.poll(() => household.find('Defrost the freezer')?.done_at).toBe(now.toISOString());
 
@@ -404,7 +427,7 @@ test('adds notes with tappable phone numbers and addresses, and keeps them in hi
   await page.getByRole('button', { name: 'Add task' }).click();
   await expect(page.getByLabel('Add a task')).toHaveValue('');
   await expect(page.locator('#add-notes')).toBeHidden();
-  expect(household.find('Call the plumber')?.notes).toBe('Dave: 07700 900123\n12 High Street, Leeds LS1 4AP\nAsk about the boiler service and the radiator in the back bedroom');
+  await expect.poll(() => household.find('Call the plumber')?.notes).toBe('Dave: 07700 900123\n12 High Street, Leeds LS1 4AP\nAsk about the boiler service and the radiator in the back bedroom');
 
   const item = page.locator('li.task', { has: row(page, 'Call the plumber') });
   await expect(row(page, 'Call the plumber')).toHaveAccessibleName(/^Call the plumber$/);
@@ -444,17 +467,71 @@ test('adds notes with tappable phone numbers and addresses, and keeps them in hi
   expect(household.find('Water the plants')?.notes).toBeNull();
 });
 
-test('still saves tasks without notes before the notes database update', async ({ context, page }) => {
-  const household = fakeHousehold({ beforeNotes: true });
+test('retains queued adds until the database update is ready', async ({ context, page }) => {
+  const options = { waitingForMigration: true };
+  const household = fakeHousehold(options);
   await household.connect(context);
   await open(page);
   await page.getByLabel('Add a task').fill('Clean the windows');
   await page.getByRole('button', { name: 'Add task' }).click();
   await expect(row(page, 'Clean the windows')).toBeVisible();
-  await page.getByLabel('Add a task').fill('Call the plumber');
-  await page.getByRole('button', { name: 'Add notes' }).click();
-  await page.locator('#add-form').getByLabel('Notes (optional)').fill('07700 900123');
+  await expect(page.getByText(/Waiting for the To Do database update.*1 pending/)).toBeVisible();
+  expect(household.tasks).toHaveLength(0);
+  options.waitingForMigration = false;
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect.poll(() => household.tasks.length).toBe(1);
+  await expect(page.getByText('Up to date')).toBeVisible();
+});
+
+test('adds a repeating task offline, retains it on reload and deduplicates a lost sync response', async ({ context, page }) => {
+  const household = fakeHousehold({ loseCreateResponse: true });
+  await household.connect(context);
+  await open(page);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.setOffline(true);
+  await page.getByLabel('Add a task').fill('Change the bedsheets');
+  await page.getByRole('button', { name: 'Add a due date' }).click();
+  const form = page.locator('#add-form');
+  await expect(form.locator('#add-repeat option')).toHaveText(['Does not repeat', 'Daily', 'Weekly', 'Every 2 weeks']);
+  await form.getByLabel('Repeat').selectOption('14');
+  await form.getByLabel('Due date').fill('2027-01-05');
+  await form.getByLabel('Time (optional)').fill('19:30');
+  if (output) await page.screenshot({ path: join(output, 'todo-repeat-options-phone.png'), animations: 'disabled' });
   await page.getByRole('button', { name: 'Add task' }).click();
-  await expect(page.getByText('Notes need the latest To Do database update. Ask the owner to run it.')).toBeVisible();
-  await expect(page.getByLabel('Add a task')).toHaveValue('Call the plumber');
+  await expect(row(page, 'Change the bedsheets')).toBeVisible();
+  expect(household.tasks).toHaveLength(0);
+  await row(page, 'Change the bedsheets').click();
+  await page.reload();
+  await expect(row(page, 'Change the bedsheets')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByText(/2 pending/)).toBeVisible();
+  await context.setOffline(false);
+  await expect(page.getByText(/Sync paused.*2 pending/)).toBeVisible();
+  expect(household.tasks).toHaveLength(1);
+  await page.getByRole('button', { name: 'Retry', exact: true }).click();
+  await expect(page.locator('.task-group').filter({ has: page.getByRole('heading', { name: 'To do', exact: true }) }))
+    .toContainText('Due Tue 19 Jan 19:30');
+  await expect(page.locator('#sync-state')).not.toContainText('pending');
+  expect(household.createAttempts.length).toBeGreaterThanOrEqual(2);
+  expect(new Set(household.createAttempts).size).toBe(1);
+  expect(household.tasks.map(task => task.due_date).sort()).toEqual(['2027-01-05', '2027-01-19']);
+  await expect(page.locator('button[data-toggle][aria-pressed=false]')).toContainText('Repeats every 2 weeks');
+});
+
+test('repeats an archived private task as a separate undated copy in Mine', async ({ context, page }) => {
+  const household = fakeHousehold();
+  const original = household.add('Book the boiler service', {
+    personal: true, notes: 'Ask for a morning slot', due_date: '2026-12-30',
+    done_at: now.toISOString(), done_by: people.alice.id, archived_at: now.toISOString(), archived_by: people.alice.id,
+  });
+  await household.connect(context);
+  await open(page);
+  await page.getByRole('button', { name: 'History' }).click();
+  await page.getByRole('button', { name: 'Repeat Book the boiler service' }).click();
+  await expect(page.locator('#history')).toContainText('Book the boiler service');
+  await page.getByRole('button', { name: 'Mine' }).click();
+  await expect(row(page, 'Book the boiler service')).toHaveAttribute('aria-pressed', 'false');
+  await expect(page.locator('#tasks')).toContainText('Ask for a morning slot');
+  await expect.poll(() => household.tasks.find(task => task.id !== original.id)).toMatchObject({
+    owner_id: people.alice.id, due_date: null, due_time: null, repeat_days: null, archived_at: null,
+  });
 });

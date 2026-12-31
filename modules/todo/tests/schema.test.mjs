@@ -1,4 +1,5 @@
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
@@ -21,6 +22,10 @@ test('household and private tasks: visibility, crossing off, archiving, moving, 
     for (const file of ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql', '004_todo.sql', '005_todo_bump_where.sql', '006_todo_notes.sql']) {
       await db.exec(await readFile(new URL(`../../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
     }
+    const migrations = new URL('../../../supabase/migrations/', import.meta.url);
+    const repeatMigration = (await readdir(migrations)).find(file => file.endsWith('_todo_offline_and_repeat.sql'));
+    assert.ok(repeatMigration, 'the To Do offline and repeat migration exists');
+    await db.exec(await readFile(new URL(repeatMigration, migrations), 'utf8'));
     // Supabase's pg-safeupdate rejects UPDATE/DELETE without WHERE on API requests; PGlite doesn't, so check the final function bodies.
     const unsafe = (await db.query(`select proname, prosrc from pg_proc where pronamespace = 'public'::regnamespace`)).rows
       .flatMap(({ proname, prosrc }) => (prosrc.match(/\b(update\s+public\.\w+\s+set|delete\s+from)\b[^;]*/gi) ?? [])
@@ -122,13 +127,55 @@ test('household and private tasks: visibility, crossing off, archiving, moving, 
     await assert.rejects(saveNotes(secret, false, 'Surprise party', 'Peeked'), { code: 'TD001' });
     await saveNotes(plumber, false, 'Call the plumber', '   ');
     assert.equal(await notesOf(plumber), null, 'blank notes are cleared');
+
+    const create = async (id, personal, title, date = null, repeat = null, time = null, notes = null) =>
+      (await db.query("select public.todo_create_task($1, $2, $3, $4, $5, $6, $7, '2026-01-01T09:00Z') as task",
+        [id, personal, title, date, time, notes, repeat])).rows[0].task;
+    const complete = async id => db.query("select public.todo_set_done($1, true, '2026-01-01T09:30Z')", [id]);
+    const occurrences = async title => (await snapshot()).tasks.filter(task => task.title === title);
+    const bedsheets = randomUUID();
     await as(alice);
+    await assert.rejects(create(bedsheets, true, 'Change bedsheets', null, 14), { code: '23514' });
+    await create(bedsheets, true, 'Change bedsheets', '2026-12-29', 14, '19:30', 'Use the spare set');
+    assert.equal((await create(bedsheets, false, 'Do not overwrite')).owner_id, alice);
+    assert.equal((await occurrences('Change bedsheets')).length, 1);
+    await complete(bedsheets);
+    await complete(bedsheets);
+    await db.query('select public.todo_set_done($1, false, null)', [bedsheets]);
+    await complete(bedsheets);
+    const [original, next] = (await occurrences('Change bedsheets')).sort((a, b) => a.due_date.localeCompare(b.due_date));
+    assert.equal(original.done_at, '2026-01-01T09:30:00+00:00');
+    assert.deepEqual([next.owner_id, next.due_date, next.due_time, next.notes, next.repeat_days, next.done_at],
+      [alice, '2027-01-12', '19:30:00', 'Use the spare set', 14, null]);
+    await as(bob);
+    assert.equal((await occurrences('Change bedsheets')).length, 0, 'private successor stays private');
+    await assert.rejects(create(bedsheets, false, 'Not Bob’s receipt'), { code: '23505' });
+    await as(alice);
+    await db.query('select public.todo_archive($1)', [bedsheets]);
+    assert.equal(await create(bedsheets, true, 'Change bedsheets'), null);
+    await db.query('select public.todo_delete($1)', [bedsheets]);
+    assert.equal(await create(bedsheets, true, 'Change bedsheets'), null, 'retry cannot resurrect a deleted task');
+    assert.equal((await occurrences('Change bedsheets')).length, 1);
+
+    const edit = (id, personal, date, repeat) => db.query(
+      "select public.todo_edit_task($1, $2, 'Check the meter', $3, null, 'Photo of the reading', $4)", [id, personal, date, repeat]);
+    const meter = (await create(randomUUID(), true, 'Check the meter')).id;
+    await edit(meter, false, '2026-12-29', 7);
+    await as(bob);
+    await complete(meter);
+    const nextMeter = (await occurrences('Check the meter')).find(task => !task.done_at);
+    assert.equal(nextMeter.due_date, '2027-01-05');
+    await edit(nextMeter.id, false, null, null);
+    await complete(nextMeter.id);
+    assert.equal((await occurrences('Check the meter')).length, 2, 'removing the schedule stops the series');
+    await assert.rejects(db.query('select * from public.todo_create_receipts'), { code: '42501' });
 
     await as(outsider);
     assert.deepEqual(await snapshot(), { member: false, me: outsider, tasks: [], history: [], people: [] });
     assert.deepEqual((await db.query('select * from public.todo_tasks')).rows, []);
     assert.deepEqual((await db.query('select * from public.todo_household')).rows, []);
     await assert.rejects(save(null, true, 'Sneaky'), { code: '42501' });
+    await assert.rejects(create(randomUUID(), true, 'Sneaky offline add'), { code: '42501' });
     await assert.rejects(db.query('select public.todo_archive_done(false)'), { code: '42501' });
     await assert.rejects(db.query('select public.todo_delete($1)', [gift]), { code: '42501' });
     await db.exec('reset role; set role anon;');

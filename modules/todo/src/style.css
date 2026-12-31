@@ -54,6 +54,8 @@
 .mod-todo .gate p { margin: 8px 0 14px; }
 .mod-todo .quick-add { display: flex; gap: 6px; margin-top: 6px; }
 .mod-todo .due-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
+.mod-todo .schedule-fields { display: grid; gap: 8px; }
+.mod-todo .schedule-fields select { margin-top: 3px; }
 .mod-todo #add-due { padding-bottom: 8px; }
 .mod-todo .due-grid input { margin-top: 3px; }
 .mod-todo .optional { font-weight: 500; color: var(--muted); }

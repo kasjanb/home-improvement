@@ -16,6 +16,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
   const button = (id: string) => el<HTMLButtonElement>(id);
   const input = (id: string) => el<HTMLInputElement>(id);
+  const select = (id: string) => el<HTMLSelectElement>(id);
   const addForm = el<HTMLFormElement>('add-form');
   const editDialog = el<HTMLDialogElement>('edit-dialog');
   const deleteDialog = el<HTMLDialogElement>('delete-dialog');
@@ -65,7 +66,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     state.toggleAttribute('data-offline', !sync.ready || !sync.live);
     state.textContent = sync.problem
       ? `${sync.problem}${sync.pending ? ` · ${sync.pending} pending` : ''}`
-      : sync.pending ? `${plural(sync.pending, 'tick')} pending`
+      : sync.pending ? `${plural(sync.pending, 'change')} pending`
         : sync.live ? 'Up to date' : 'Connected · checking for updates';
     button('retry').hidden = !sync.problem && (sync.live || !sync.ready);
     showNotice(notice);
@@ -74,15 +75,21 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     }
     el('list-page').hidden = tab === 'history';
     el('history-page').hidden = tab !== 'history';
-    for (const control of [input('task-title'), input('add-date'), textarea('add-notes-text'), button('add-task')]) control.disabled = !canEdit;
-    input('add-time').disabled = !canEdit || !input('add-date').value;
+    button('add-task').disabled = busy;
+    input('add-time').disabled = !input('add-date').value;
     const now = new Date();
-    if (editing && !sync.tasks.some(task => task.id === editing?.id)) {
-      editDialog.close();
-      showNotice('That task was archived or deleted on another device.');
+    if (editing) {
+      const current = sync.tasks.find(task => task.id === editing?.id);
+      if (!current) {
+        editDialog.close();
+        showNotice('That task was archived or deleted on another device.');
+      } else {
+        button('edit-archive').hidden = !current.done_at;
+        button('edit-archive').disabled = !canEdit || !!sync.pending;
+      }
     }
     if (tab === 'history') {
-      renderHistory(el('history'), snapshot, canEdit, now, expanded);
+      renderHistory(el('history'), snapshot, canEdit, !busy, now, expanded);
       return;
     }
     const tasks = sync.tasks.filter(task => listOf(task) === tab);
@@ -92,12 +99,13 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     el('list-heading').textContent = lists[tab].heading;
     el('count').textContent = [`${open.length} to do`, `${done.length} done`, overdue ? `${overdue} overdue` : ''].filter(Boolean).join(' · ');
     input('task-title').placeholder = tab === 'household' ? 'e.g. Take out the bins' : 'e.g. Book a dentist appointment';
-    renderTasks(el('tasks'), snapshot, tasks, tab, canEdit, previous, now, expanded);
+    renderTasks(el('tasks'), snapshot, tasks, tab, canEdit, previous, now, expanded, canEdit && !sync.pending,
+      id => sync?.queuedAddition(id) ?? false);
     previous = new Map(tasks.map(task => [task.id, !!task.done_at]));
     const archiveAll = button('archive-all');
     archiveAll.hidden = !done.length;
     archiveAll.disabled = !canEdit || !!sync.pending;
-    archiveAll.title = sync.pending ? 'Wait for ticks to sync before archiving' : '';
+    archiveAll.title = sync.pending ? 'Wait for changes to sync before archiving' : '';
     archiveAll.querySelector('span')!.textContent = `Archive all done (${done.length})`;
   }
 
@@ -105,7 +113,8 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     if (error instanceof TodoError) {
       if (error.code === 'TD001') return 'That task was deleted on another device.';
       if (error.code === 'TD002') return 'That task was already archived.';
-      if (['TD003', 'TD004', 'TD005', 'TD_NOTES'].includes(error.code)) return error.message;
+      if (error.code === 'TD004') return error.message;
+      if (error.code === 'PGRST202') return 'Editing needs the latest To Do database update.';
       if (error.retryable) return 'Couldn’t reach your lists. Reconnect and check the list before trying again.';
     }
     return fallback;
@@ -146,13 +155,17 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       time.disabled = !date.value;
       if (!date.value) time.value = '';
     });
+    const repeat = select(`${prefix}-repeat`);
+    repeat.addEventListener('change', () => { date.required = !!repeat.value; });
   }
   linkDueFields('add');
   linkDueFields('edit');
 
   function dueValues(prefix: string) {
     const date = input(`${prefix}-date`).value || null;
-    return { dueDate: date, dueTime: date ? input(`${prefix}-time`).value || null : null };
+    const days = Number(select(`${prefix}-repeat`).value);
+    return { dueDate: date, dueTime: date ? input(`${prefix}-time`).value || null : null,
+      repeatDays: days === 1 || days === 7 || days === 14 ? days : null } as const;
   }
 
   function showAddDue(show: boolean) {
@@ -167,6 +180,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
 
   function resetAddForm() {
     addForm.reset();
+    input('add-date').required = false;
     input('add-time').disabled = true;
     showAddDue(false);
     showAddNotes(false);
@@ -181,12 +195,16 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   button('more').onclick = () => {
     const show = el('add-due').hidden;
     showAddDue(show);
+    if (!show && !input('add-date').value) {
+      select('add-repeat').value = '';
+      input('add-date').required = false;
+    }
     if (show) input('add-date').focus();
   };
 
-  addForm.onsubmit = async event => {
+  addForm.onsubmit = event => {
     event.preventDefault();
-    if (tab === 'history') return;
+    if (tab === 'history' || busy) return;
     const title = input('task-title').value.trim();
     if (!title) {
       showNotice('Type a task first.');
@@ -194,7 +212,8 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       return;
     }
     const details: TaskDetails = { title, personal: tab === 'personal', ...dueValues('add'), notes: notesValue('add-notes-text') };
-    if (await mutate(current => current.api.save(null, details), 'Couldn’t add the task. Please try again.')) {
+    showNotice('');
+    if (sync?.add(details)) {
       resetAddForm();
       input('task-title').focus();
     }
@@ -216,9 +235,12 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     input('edit-date').value = task.due_date ?? '';
     input('edit-time').value = task.due_time?.slice(0, 5) ?? '';
     input('edit-time').disabled = !task.due_date;
+    select('edit-repeat').value = String(task.repeat_days ?? '');
+    input('edit-date').required = !!task.repeat_days;
     textarea('edit-notes').value = task.notes ?? '';
     el<HTMLSelectElement>('edit-list').value = listOf(task);
     button('edit-archive').hidden = !task.done_at;
+    button('edit-archive').disabled = !!sync?.pending;
     editDialog.showModal();
   }
 
@@ -237,13 +259,17 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     const task = sync.tasks.find(candidate => candidate.id === id);
     if (!target || !task) return;
     if (target.dataset.toggle) sync.toggle(task);
-    else if (target.dataset.edit && sync.ready && !busy) openEdit(task);
+    else if (target.dataset.edit && sync.ready && !busy && !sync.queuedAddition(task.id)) openEdit(task);
     else if (target.dataset.archive) void archive(task);
   };
 
   async function archive(task: Task) {
+    if (!sync?.tasks.find(current => current.id === task.id)?.done_at) {
+      showNotice('Cross off a task before archiving it.');
+      return;
+    }
     if (sync?.pending) {
-      showNotice('Wait for ticks to sync before archiving.');
+      showNotice('Wait for changes to sync before archiving.');
       return;
     }
     await mutate(current => current.api.archive(task.id), 'Couldn’t archive the task. Please try again.',
@@ -265,6 +291,8 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     input('edit-date').value = '';
     input('edit-time').value = '';
     input('edit-time').disabled = true;
+    select('edit-repeat').value = '';
+    input('edit-date').required = false;
   };
 
   el<HTMLFormElement>('edit-form').onsubmit = async event => {
@@ -307,9 +335,17 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
 
   el('history').onclick = event => {
     if (!(event.target instanceof Element) || !sync?.snapshot || toggleNotes(event)) return;
-    const id = event.target.closest<HTMLButtonElement>('button[data-delete]')?.dataset.delete;
+    const action = event.target.closest<HTMLButtonElement>('button[data-repeat], button[data-delete]');
+    const id = action?.dataset.repeat ?? action?.dataset.delete;
     const task = sync.snapshot.history.find(candidate => candidate.id === id);
-    if (task && sync.ready && !busy) confirmDelete(task);
+    if (!task || busy) return;
+    if (action?.dataset.repeat) {
+      const destination = listOf(task);
+      if (sync.add({ title: task.title, notes: task.notes ?? null, personal: destination === 'personal',
+        dueDate: null, dueTime: null, repeatDays: null })) {
+        showNotice(`Added a new copy of “${task.title}” to ${lists[destination].heading}.`);
+      }
+    } else if (sync.ready) confirmDelete(task);
   };
 
   deleteDialog.onclose = () => {

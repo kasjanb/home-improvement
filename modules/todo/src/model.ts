@@ -1,4 +1,6 @@
 export type ListKind = 'household' | 'personal';
+export type RepeatDays = 1 | 7 | 14;
+export const repeats: Record<RepeatDays, string> = { 1: 'Daily', 7: 'Weekly', 14: 'Every 2 weeks' };
 
 export interface Task {
   id: string;
@@ -6,8 +8,9 @@ export interface Task {
   title: string;
   due_date: string | null;
   due_time: string | null;
-  /** Missing on rows cached or served before migration 005. */
+  /** Optional for older snapshots. */
   notes?: string | null;
+  repeat_days?: RepeatDays | null;
   created_by: string | null;
   created_at: string;
   done_at: string | null;
@@ -22,6 +25,7 @@ export interface TaskDetails {
   dueDate: string | null;
   dueTime: string | null;
   notes: string | null;
+  repeatDays: RepeatDays | null;
 }
 
 export interface Person {

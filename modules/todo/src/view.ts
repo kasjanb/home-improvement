@@ -1,6 +1,6 @@
 import { icon, svgIcon } from '@home-improvement/shared/icons';
 import { esc, notesBlock } from './notes';
-import { dueLabel, dueStatus, listOf, longDay, moment, personName, sortTasks, type ListKind, type Snapshot, type Task } from './model';
+import { dueLabel, dueStatus, listOf, longDay, moment, personName, repeats, sortTasks, type ListKind, type Snapshot, type Task } from './model';
 
 const paths = {
   home: '<path d="m4 11 8-7 8 7v9H4zM10 20v-6h4v6"/>',
@@ -22,8 +22,15 @@ export const lists: Record<ListKind, { tab: string; eyebrow: string; heading: st
 };
 
 const dueFields = (prefix: string) => `
-  <label>Due date<input id="${prefix}-date" type="date"></label>
-  <label>Time <span class="optional">(optional)</span><input id="${prefix}-time" type="time" disabled></label>`;
+  <div class="due-grid">
+    <label>Due date<input id="${prefix}-date" type="date"></label>
+    <label>Time <span class="optional">(optional)</span><input id="${prefix}-time" type="time" disabled></label>
+  </div>
+  <label>Repeat<select id="${prefix}-repeat" aria-describedby="${prefix}-repeat-hint">
+    <option value="">Does not repeat</option>
+    ${Object.entries(repeats).map(([days, label]) => `<option value="${days}">${label}</option>`).join('')}
+  </select></label>
+  <small id="${prefix}-repeat-hint">Repeating tasks need a due date. Crossing one off adds the next.</small>`;
 
 const notesInput = (id: string) =>
   `<textarea id="${id}" rows="3" maxlength="2000" placeholder="Phone number, address or other details"></textarea>`;
@@ -60,7 +67,7 @@ export function renderShell(root: HTMLElement) {
               <button type="button" id="more" class="quiet" aria-expanded="false" aria-controls="add-due">${todoIcon('calendar', 16)} Add a due date</button>
               <button type="button" id="more-notes" class="quiet" aria-expanded="false" aria-controls="add-notes">${todoIcon('note', 16)} Add notes</button>
             </div>
-            <div id="add-due" class="due-grid" hidden>${dueFields('add')}</div>
+            <div id="add-due" class="schedule-fields" hidden>${dueFields('add')}</div>
             <label id="add-notes" class="notes-field" hidden>Notes <span class="optional">(optional)</span>${notesInput('add-notes-text')}</label>
           </form>
           <div id="tasks"></div>
@@ -81,7 +88,7 @@ export function renderShell(root: HTMLElement) {
           <div class="edit-fields">
             <label>Task<input id="edit-title" required maxlength="200" autocomplete="off"></label>
             <label class="notes-field">Notes <span class="optional">(optional)</span>${notesInput('edit-notes')}</label>
-            <div class="due-grid">${dueFields('edit')}</div>
+            <div class="schedule-fields">${dueFields('edit')}</div>
             <button type="button" id="edit-clear-due" class="quiet">Remove due date</button>
             <label>List<select id="edit-list">
               <option value="household">Household</option>
@@ -115,7 +122,7 @@ function doneMeta(snapshot: Snapshot, task: Task, now: Date) {
   return `Done ${moment(task.done_at!, now)} · ${esc(personName(snapshot, task.done_by))}`;
 }
 
-function taskRow(snapshot: Snapshot, task: Task, editable: boolean, now: Date, fresh: boolean, expanded: Set<string>) {
+function taskRow(snapshot: Snapshot, task: Task, editable: boolean, archivable: boolean, now: Date, fresh: boolean, expanded: Set<string>) {
   const status = task.done_at ? null : dueStatus(task, now);
   const meta = task.done_at ? `<span class="task-meta">${doneMeta(snapshot, task, now)}</span>`
     : status ? `<span class="due due-${status}">${esc(dueLabel(task, now))}</span>` : '';
@@ -123,9 +130,9 @@ function taskRow(snapshot: Snapshot, task: Task, editable: boolean, now: Date, f
   return `<li class="task${status ? ` ${status}` : ''}${task.notes ? ' has-notes' : ''}">
     <button type="button" class="task-toggle${fresh ? ' just-done' : ''}" data-toggle="${id}" data-focus="toggle-${id}" aria-pressed="${!!task.done_at}">
       <span class="checkbox">${task.done_at ? icon('check', 15) : ''}</span>
-      <span class="task-info"><span class="task-title">${esc(task.title)}</span>${meta}</span>
+      <span class="task-info"><span class="task-title">${esc(task.title)}</span>${meta}${task.repeat_days ? `<span class="task-meta">Repeats ${repeats[task.repeat_days].toLowerCase()}</span>` : ''}</span>
     </button>
-    ${task.done_at ? `<button type="button" class="row-action" data-archive="${id}" data-focus="archive-${id}" aria-label="Archive ${esc(task.title)}" ${editable ? '' : 'disabled'}>${todoIcon('archive', 16)} Archive</button>` : ''}
+    ${task.done_at ? `<button type="button" class="row-action" data-archive="${id}" data-focus="archive-${id}" aria-label="Archive ${esc(task.title)}" ${archivable ? '' : 'disabled'}>${todoIcon('archive', 16)} Archive</button>` : ''}
     <button type="button" class="row-action" data-edit="${id}" data-focus="edit-${id}" aria-label="Edit ${esc(task.title)}" ${editable ? '' : 'disabled'}>${icon('edit', 16)} Edit</button>
     ${notesBlock(task.id, task.notes, expanded)}
   </li>`;
@@ -137,14 +144,14 @@ function restoreFocus(el: HTMLElement, focused: string | null | undefined) {
 
 export function renderTasks(
   el: HTMLElement, snapshot: Snapshot, tasks: Task[], list: ListKind, editable: boolean, previous: Map<string, boolean>, now: Date,
-  expanded: Set<string>,
+  expanded: Set<string>, archivable: boolean, queuedAddition: (id: string) => boolean,
 ) {
   const focused = document.activeElement?.getAttribute('data-focus');
   const { open, done } = sortTasks(tasks);
   const group = (title: string, subset: Task[], hint = '') => subset.length ? `<section class="task-group">
     <header><h3>${title}</h3><span class="group-count">${subset.length}</span></header>
     ${hint ? `<p class="group-hint">${hint}</p>` : ''}
-    <ul>${subset.map(task => taskRow(snapshot, task, editable, now, !!task.done_at && previous.get(task.id) === false, expanded)).join('')}</ul>
+    <ul>${subset.map(task => taskRow(snapshot, task, editable && !queuedAddition(task.id), archivable, now, !!task.done_at && previous.get(task.id) === false, expanded)).join('')}</ul>
   </section>` : '';
   el.innerHTML = open.length || done.length
     ? group('To do', open) + group('Done', done, 'Crossed-off tasks stay here until you archive them.')
@@ -160,7 +167,7 @@ function dayHeading(iso: string, now: Date) {
   return longDay.format(day);
 }
 
-export function renderHistory(el: HTMLElement, snapshot: Snapshot, editable: boolean, now: Date, expanded: Set<string>) {
+export function renderHistory(el: HTMLElement, snapshot: Snapshot, editable: boolean, canRepeat: boolean, now: Date, expanded: Set<string>) {
   const focused = document.activeElement?.getAttribute('data-focus');
   const days = new Map<string, Task[]>();
   for (const task of snapshot.history) {
@@ -174,6 +181,7 @@ export function renderHistory(el: HTMLElement, snapshot: Snapshot, editable: boo
       <div class="task-info"><span class="task-title">${esc(task.title)}</span>
         <span class="task-meta">Done ${esc(moment(task.done_at!, new Date(0)))} · ${esc(personName(snapshot, task.done_by))} · ${lists[listOf(task)].label}</span>
         ${notesBlock(task.id, task.notes, expanded)}</div>
+      <button type="button" class="row-action" data-repeat="${esc(task.id)}" aria-label="Repeat ${esc(task.title)}" ${canRepeat ? '' : 'disabled'}>Repeat</button>
       <button type="button" class="row-action delete" data-delete="${esc(task.id)}" data-focus="delete-${esc(task.id)}"
         aria-label="Delete ${esc(task.title)} from history" ${editable ? '' : 'disabled'}>${icon('trash', 16)}</button>
     </li>`).join('')}</ul>
