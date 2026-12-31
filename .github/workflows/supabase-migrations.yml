@@ -92,7 +92,7 @@ jobs:
           # link skips the pooler silently when the token can't read it. GitHub runners have no IPv6,
           # so every database command would then fail.
           if [[ ! -s supabase/.temp/pooler-url ]]; then
-            echo "::error::supabase link couldn't read the connection pooler settings. Give SUPABASE_ACCESS_TOKEN the permission \"Database pooling config: Read\" (database_pooling_config_read), then rerun."
+            echo "::error::supabase link couldn't read the connection pooler settings. Give SUPABASE_ACCESS_TOKEN the permission \"Connection pooling: Read\" (database_pooling_config_read), then rerun."
             exit 1
           fi
           # Helpers for later steps. The CLI prints {"_tag":"Error",...} on stdout when it fails.

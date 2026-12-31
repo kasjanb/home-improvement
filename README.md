@@ -90,7 +90,7 @@ The workflow needs two repository secrets, under **Settings → Secrets and vari
 | `SUPABASE_ACCESS_TOKEN` | Used for migrations and function deploys. A Supabase personal access token from [supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) |
 | `SUPABASE_DB_PASSWORD` | The project's database password (Supabase → **Project Settings → Database**, where you can reset it) |
 
-A fine-grained token limited to this project needs only these permissions: **Project settings: Read** and **API keys: Read** (for `supabase link`), **Database pooling config: Read** (so `link` can save the IPv4 pooler address that GitHub runners need), and **Edge Functions: Read and write**. Database changes use the database password, not the token. Never put these in the code, in an issue or in a chat. If the database password is reset, update `SUPABASE_DB_PASSWORD` too.
+A fine-grained token limited to this project needs only these permissions: **Project settings: Read** and **API keys: Read** (for `supabase link`), **Connection pooling: Read** (so `link` can save the IPv4 pooler address that GitHub runners need), and **Edge Functions: Read and write**. Database changes use the database password, not the token. Never put these in the code, in an issue or in a chat. If the database password is reset, update `SUPABASE_DB_PASSWORD` too.
 
 ### One-off baseline
 
