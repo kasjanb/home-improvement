@@ -159,7 +159,7 @@ test('shares the phone shopping flow and archives the final item states', async 
     await expect(phone.getByText('Your list is empty')).toBeVisible();
     await page.getByRole('button', { name: 'Trip history' }).click();
     await page.getByRole('button', { name: /0 of 1 picked up/ }).click();
-    await expect(page.getByText('Skipped')).toBeVisible();
+    await expect(page.getByText('Skipped', { exact: true })).toBeVisible();
     await expect(page.getByText('Unwaxed')).toBeVisible();
   } finally {
     await other.close();
