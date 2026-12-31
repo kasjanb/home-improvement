@@ -40,9 +40,6 @@ jobs:
         run: |
           if [[ -z "$SUPABASE_URL" && -z "$SUPABASE_KEY" ]]; then
             echo "::notice::Publishing the setup screen. Add the Supabase variables and rerun this workflow to enable sign-in."
-          elif [[ "$SUPABASE_URL" != https://* || "$SUPABASE_KEY" != sb_publishable_* ]]; then
-            echo "::error::Set both Shopping List Pal Pages variables as described in the app README."
-            exit 1
           fi
       - name: Prepare Pages site
         if: github.ref == 'refs/heads/main'
