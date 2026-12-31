@@ -12,12 +12,14 @@ const input = (id: string) => el<HTMLInputElement>(id);
 const category = el<HTMLSelectElement>('category');
 const form = el<HTMLFormElement>('add-form');
 const dialog = el<HTMLDialogElement>('finish-dialog');
+const removeDialog = el<HTMLDialogElement>('remove-dialog');
 let shop: ShopSync | null = null;
 let sessionUser: string | null = null;
 let tab: 'list' | 'history' = 'list';
 let busy = false;
 let editing: Item | null = null;
 let finishTarget: string | null = null;
+let removeTarget: Item | null = null;
 let opened: string | null = null;
 let historyItems: Item[] | null = null;
 let historyStatus = '';
@@ -72,10 +74,10 @@ function render() {
   button('history-tab').setAttribute('aria-pressed', String(tab === 'history'));
   el('list-page').hidden = tab !== 'list';
   el('history-page').hidden = tab !== 'history';
-  for (const control of [input('item-name'), input('quantity'), input('variant'), category, button('submit-item'), button('voice')]) {
+  for (const control of [input('item-name'), input('quantity'), input('variant'), category, button('submit-item'), button('voice'), button('remove-item')]) {
     control.disabled = !canEdit;
   }
-  if (editing && editing.trip_id !== snapshot.tripId) resetForm();
+  if (editing && !items.some(item => item.id === editing?.id)) resetForm();
   if (tab === 'list') {
     const checked = items.filter(item => item.checked).length;
     el('count').textContent = `${checked} of ${items.length} picked up`;
@@ -108,6 +110,7 @@ function resetForm() {
   button('submit-item').setAttribute('aria-label', 'Add item');
   el('submit-item').querySelector('span')!.textContent = 'Add';
   button('cancel-edit').hidden = true;
+  button('remove-item').hidden = true;
   refreshSuggestion();
   showDetails(false);
 }
@@ -123,12 +126,25 @@ function edit(item: Item) {
   button('submit-item').setAttribute('aria-label', 'Save item');
   el('submit-item').querySelector('span')!.textContent = 'Save';
   button('cancel-edit').hidden = false;
+  button('remove-item').hidden = false;
   showDetails(true);
   input('item-name').focus();
 }
 
 button('more').onclick = () => showDetails(el('details').hidden);
 button('cancel-edit').onclick = () => { resetForm(); input('item-name').focus(); };
+button('remove-item').onclick = () => {
+  if (!editing || !shop?.ready || busy) return;
+  removeTarget = editing;
+  el('remove-description').textContent = `Remove ${editing.name} from the shared list? It won’t appear in trip history.`;
+  removeDialog.returnValue = 'cancel';
+  removeDialog.showModal();
+};
+removeDialog.onclose = () => {
+  const item = removeTarget;
+  removeTarget = null;
+  if (item && removeDialog.returnValue === 'remove') void removeItem(item);
+};
 input('item-name').oninput = refreshSuggestion;
 button('list-tab').onclick = () => { tab = 'list'; render(); };
 button('history-tab').onclick = () => { tab = 'history'; render(); };
@@ -148,6 +164,41 @@ function mutationMessage(error: unknown, fallback: string) {
   if (error instanceof ShopError && (error.code === 'SL003' || error.code === 'SL004')) return error.message;
   if (error instanceof ShopError && error.retryable) return 'Couldn’t reach the list. Reconnect and check the list before trying again.';
   return fallback;
+}
+
+async function removeItem(item: Item) {
+  const current = shop;
+  if (!current?.ready || busy) {
+    showNotice('Reconnect before removing an item.');
+    return;
+  }
+  if (current.snapshot?.tripId !== item.trip_id) {
+    showNotice('This trip was already finished on another device.');
+    return;
+  }
+  busy = true;
+  showNotice('');
+  render();
+  try {
+    await current.api.remove(item.trip_id, item.id);
+    if (shop === current) {
+      resetForm();
+      showNotice(`${item.name} was removed from the list.`);
+    }
+  } catch (error) {
+    if (shop === current) {
+      showNotice(error instanceof ShopError && error.code === 'PGRST202'
+        ? 'Removal isn’t enabled yet. The list owner needs to apply the item removal database update.'
+        : mutationMessage(error, 'Couldn’t remove the item. Please try again.'));
+    }
+    console.error('Removing shopping item failed', error);
+  } finally {
+    if (shop === current) {
+      await current.refresh();
+      busy = false;
+      render();
+    }
+  }
 }
 
 form.onsubmit = async event => {
@@ -319,6 +370,8 @@ function selectAccount(user: string | null, confirmed: boolean) {
   historyVersion++;
   previous.clear();
   if (dialog.open) dialog.close();
+  removeTarget = null;
+  if (removeDialog.open) removeDialog.close();
   resetForm();
   if (user) {
     shop = new ShopSync(client, user, confirmed, render, showNotice);

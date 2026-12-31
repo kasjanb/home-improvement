@@ -19,6 +19,7 @@ test('only members can use the shared list; completed trips are immutable', asyn
       create publication supabase_realtime;
     `);
     await db.exec(await readFile(new URL('../supabase/migrations/001_shopping_list_pal.sql', import.meta.url), 'utf8'));
+    await db.exec(await readFile(new URL('../supabase/migrations/002_remove_shopping_items.sql', import.meta.url), 'utf8'));
     for (const id of [alice, bob, outsider]) await db.query('insert into auth.users values ($1)', [id]);
     for (const id of [alice, bob]) await db.query('insert into public.shopping_members values ($1)', [id]);
     const as = async id => {
@@ -32,10 +33,13 @@ test('only members can use the shared list; completed trips are immutable', asyn
     await assert.rejects(db.query('select public.shopping_finish($1, true)', [trip]), { code: 'SL004' });
     await db.query("select public.shopping_save_item($1, null, 'Lemons', '2', 'unwaxed', 'produce')", [trip]);
     const item = (await snapshot()).items[0].id;
+    await db.query("select public.shopping_save_item($1, null, 'Pears', '', '', 'produce')", [trip]);
+    const removed = (await snapshot()).items.find(entry => entry.name === 'Pears').id;
     await as(outsider);
     assert.deepEqual(await snapshot(), { member: false, tripId: null, items: [], history: [] });
     assert.deepEqual((await db.query('select * from public.shopping_items')).rows, []);
     await assert.rejects(db.query('select public.shopping_set_checked($1, $2, true)', [trip, item]), { code: '42501' });
+    await assert.rejects(db.query('select public.shopping_remove_item($1, $2)', [trip, removed]), { code: '42501' });
     await db.exec('reset role; set role anon;');
     await assert.rejects(snapshot(), { code: '42501' });
 
@@ -45,7 +49,13 @@ test('only members can use the shared list; completed trips are immutable', asyn
     await assert.rejects(db.query('select public.shopping_finish($1, false)', [trip]), { code: 'SL002' });
     await db.query('select public.shopping_set_checked($1, $2, true)', [trip, item]);
     await db.query('select public.shopping_set_checked($1, $2, true)', [trip, item]);
+    await db.query('select public.shopping_remove_item($1, $2)', [trip, removed]);
+    await db.query('select public.shopping_remove_item($1, $2)', [trip, removed]);
+    assert.equal((await db.query('select items_revision from public.shopping_trips where id = $1', [trip])).rows[0].items_revision, 1);
+    await assert.rejects(db.query('select public.shopping_set_checked($1, $2, true)', [trip, removed]), { code: 'SL003' });
+    await assert.rejects(db.query("select public.shopping_save_item($1, $2, 'Pear', '', '', 'produce')", [trip, removed]), { code: 'SL003' });
     await as(alice);
+    assert.deepEqual((await snapshot()).items.map(entry => entry.id), [item]);
     assert.equal((await snapshot()).items[0].checked, true);
     await db.query('select public.shopping_finish($1, false)', [trip]);
     await assert.rejects(db.query('select public.shopping_finish($1, true)', [trip]), { code: 'SL001' });
@@ -54,6 +64,8 @@ test('only members can use the shared list; completed trips are immutable', asyn
     assert.notEqual(finished.tripId, trip);
     assert.deepEqual(finished.items, []);
     assert.equal(finished.history[0].bought, 1);
+    assert.equal(finished.history[0].total, 1);
+    assert.deepEqual((await db.query('select id from public.shopping_items where trip_id = $1', [trip])).rows, [{ id: item }]);
     assert.ok(Date.parse(finished.history[0].completed_at));
     assert.equal((await db.query('select checked from public.shopping_items where id = $1', [item])).rows[0].checked, true);
     await as(outsider);

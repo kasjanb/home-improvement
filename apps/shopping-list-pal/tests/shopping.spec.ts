@@ -93,6 +93,11 @@ function fakeHousehold() {
           if (!item) return reply({ code: 'SL003', message: 'Item unavailable' }, 400);
           item.checked = payload.p_checked;
           notify('shopping_items');
+        } else if (url.pathname.endsWith('/shopping_remove_item')) {
+          const index = items.findIndex(item => item.trip_id === trip && item.id === payload.p_item);
+          if (index === -1) return reply({ code: 'SL003', message: 'Item unavailable' }, 400);
+          items.splice(index, 1);
+          notify('shopping_trips');
         } else if (url.pathname.endsWith('/shopping_finish')) {
           if (!payload.p_confirm_unchecked && current().some(item => !item.checked)) {
             return reply({ code: 'SL002', message: 'Unchecked items' }, 400);
@@ -141,6 +146,50 @@ test('shares the phone shopping flow and archives the final item states', async 
     await page.getByRole('button', { name: /0 of 1 picked up/ }).click();
     await expect(page.getByText('Skipped')).toBeVisible();
     await expect(page.getByText('Unwaxed')).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
+
+test('makes edits discoverable and removes an item from both devices and history', async ({ context, page, browser, baseURL }) => {
+  const household = fakeHousehold();
+  household.add('Lemns', 'other');
+  household.add('Salmon', 'chilled', '2', 'Skin-on', true);
+  await household.connect(context);
+  const other = await browser.newContext();
+  try {
+    await household.connect(other, 'bob');
+    const phone = await other.newPage();
+    await Promise.all([page.goto('./'), phone.goto(baseURL!)]);
+    await expect(phone.getByText('Shared household list')).toBeVisible();
+    const edit = page.getByRole('button', { name: 'Edit Lemns' });
+    await expect(edit).toHaveText('Edit');
+    await edit.click();
+    await page.getByRole('textbox', { name: 'Edit item' }).fill('Lemons');
+    await page.getByRole('textbox', { name: 'Quantity' }).fill('2');
+    await page.getByRole('textbox', { name: 'Variant' }).fill('Unwaxed');
+    await page.getByRole('combobox', { name: 'Category' }).selectOption('produce');
+    await page.getByRole('button', { name: 'Save item' }).click();
+    await expect(phone.getByRole('button', { name: /Lemons Unwaxed 2/ })).toBeVisible();
+    await expect(phone.getByRole('heading', { name: 'Produce & herbs' })).toBeVisible();
+
+    await page.getByRole('button', { name: 'Edit Lemons' }).click();
+    const output = process.env.SHOPPING_SCREENSHOTS;
+    if (output) await page.screenshot({ path: join(output, 'shopping-edit-remove-phone.png'), fullPage: true, animations: 'disabled' });
+    await page.getByRole('button', { name: 'Remove from list' }).click();
+    await expect(page.getByRole('dialog')).toContainText('Remove Lemons from the shared list?');
+    if (output) await page.screenshot({ path: join(output, 'shopping-confirm-removal-phone.png'), animations: 'disabled' });
+    await page.getByRole('button', { name: 'Keep item' }).click();
+    await expect(phone.getByRole('button', { name: /Lemons Unwaxed 2/ })).toBeVisible();
+    await page.getByRole('button', { name: 'Remove from list' }).click();
+    await page.getByRole('button', { name: 'Remove item', exact: true }).click();
+    await expect(page.getByText('Lemons was removed from the list.')).toBeVisible();
+    await expect(phone.getByRole('button', { name: /Lemons Unwaxed 2/ })).toHaveCount(0, { timeout: 5000 });
+    await page.getByRole('button', { name: 'Finish shopping' }).click();
+    await page.getByRole('button', { name: 'Trip history' }).click();
+    await page.getByRole('button', { name: /1 of 1 picked up/ }).click();
+    await expect(page.getByText('Salmon', { exact: true })).toBeVisible();
+    await expect(page.getByText('Lemons', { exact: true })).toHaveCount(0);
   } finally {
     await other.close();
   }

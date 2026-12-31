@@ -45,6 +45,10 @@ export function backend(db: SupabaseClient) {
       });
       assertSuccess(error, status);
     },
+    async remove(trip: string, item: string) {
+      const { error, status } = await db.rpc('shopping_remove_item', { p_trip: trip, p_item: item });
+      assertSuccess(error, status);
+    },
     async finish(trip: string, confirmed: boolean) {
       const { error, status } = await db.rpc('shopping_finish', {
         p_trip: trip, p_confirm_unchecked: confirmed,

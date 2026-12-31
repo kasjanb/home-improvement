@@ -11,6 +11,7 @@ const paths = {
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
   mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/>',
   edit: '<path d="m5 15 10-10 4 4-10 10-5 1zm8-8 4 4"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
   settings: '<path d="M4 7h16M4 17h16m-11-3v6m6-16v6"/>',
   arrow: '<path d="m9 6 6 6-6 6"/>',
   finish: '<path d="M5 21V4m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0"/>',
@@ -77,6 +78,7 @@ export function renderShell(root: HTMLElement) {
                 ${Object.entries(categories).map(([key, info]) => `<option value="${key}">${info.label}</option>`).join('')}
               </select></label>
             </div>
+            <button type="button" class="quiet remove" id="remove-item" hidden>${icon('trash', 18)} Remove from list</button>
           </form>
           <div id="groups"></div>
           <button type="button" id="finish" class="secondary finish">${icon('finish', 18)} Finish shopping</button>
@@ -97,6 +99,16 @@ export function renderShell(root: HTMLElement) {
           <div class="dialog-actions">
             <button type="submit" value="cancel" class="secondary" autofocus>Keep shopping</button>
             <button type="submit" value="finish" class="primary">Finish trip</button>
+          </div>
+        </form>
+      </dialog>
+      <dialog id="remove-dialog" aria-labelledby="remove-title" aria-describedby="remove-description">
+        <form method="dialog">
+          <h2 id="remove-title">Remove item?</h2>
+          <p id="remove-description"></p>
+          <div class="dialog-actions">
+            <button type="submit" value="cancel" class="secondary" autofocus>Keep item</button>
+            <button type="submit" value="remove" class="danger">Remove item</button>
           </div>
         </form>
       </dialog>
@@ -123,7 +135,7 @@ export function renderItems(el: HTMLElement, items: Item[], editable: boolean, p
           <span class="checkbox">${item.checked ? icon('check', 15) : ''}</span>${itemInfo(item)}
         </button>
         <button type="button" class="edit" aria-label="Edit ${esc(item.name)}" data-edit="${esc(item.id)}"
-          data-focus="edit-${esc(item.id)}" ${editable ? '' : 'disabled'}>${icon('edit', 17)}</button>
+          data-focus="edit-${esc(item.id)}" ${editable ? '' : 'disabled'}>${icon('edit', 16)} Edit</button>
       </li>`).join('')}</ul></section>`;
   }).join('') || `<div class="empty"><span>${icon('basket', 25)}</span><h3>Your list is empty</h3><p>Add your first item above to get started.</p></div>`;
   if (focused) el.querySelector<HTMLElement>(`[data-focus="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
