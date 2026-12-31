@@ -1,5 +1,5 @@
 import { icon, svgIcon } from '@home-improvement/shared/icons';
-import { categories, type Category, type Item, type Snapshot, type Trip } from './model';
+import { categories, type Category, type Item, type ItemDetails, type Snapshot, type Trip } from './model';
 import { date, esc } from './text';
 import type { SpendLine, TripSpend } from './spending';
 import { lineDetail, reconcileText, spendSummary, tripDay, tripPriceList } from './spend-view';
@@ -8,6 +8,8 @@ const paths = {
   basket: '<path d="m8 10 4-6 4 6M3 10h18l-2 9a2 2 0 0 1-2 1H7a2 2 0 0 1-2-1zM9 15l2 2 4-4"/>',
   leaf: '<path d="M20 4c-9 0-15 3-15 10a5 5 0 0 0 5 5c7 0 10-6 10-15ZM4 20l9-9"/>',
   fish: '<path d="M3 12s4-6 9-6c4 0 7 6 7 6s-3 6-7 6c-5 0-9-6-9-6Zm15 0 4-3v6l-4-3Z"/><path d="M9 11h.01"/>',
+  snack: '<circle cx="12" cy="12" r="8"/><path d="M9 9h.01m5 1h.01m-3 5h.01m5 0h.01"/>',
+  home: '<path d="m3 11 9-7 9 7M5 10v10h14V10m-9 10v-6h4v6"/>',
   box: '<path d="M4 8h16v13H4zM3 4h18v4H3zm7 8h4"/>',
   finish: '<path d="M5 21V4m0 1c5-4 9 4 14 0v10c-5 4-9-4-14 0"/>',
   pound: '<path d="M17 6.5A4 4 0 0 0 9 8v12m-3 0h12M6 13h8"/>',
@@ -46,9 +48,9 @@ export function renderShell(root: HTMLElement) {
             <label id="item-label" for="item-name">Add something to the list</label>
             <div class="quick-add">
               <input id="item-name" name="name" required maxlength="100" placeholder="e.g. Lemons" autocomplete="off" enterkeyhint="done">
-              <button id="voice" type="button" aria-label="Dictate item" aria-pressed="false" title="Dictate item" hidden>${icon('mic')}</button>
               <button type="submit" class="primary" id="submit-item" aria-label="Add item">${icon('plus', 17)} <span>Add</span></button>
             </div>
+            <div id="item-suggestions" role="group" aria-label="Suggestions from past lists" hidden></div>
             <div class="form-actions">
               <button type="button" id="more" class="quiet" aria-expanded="false" aria-controls="details">${icon('settings', 16)} Quantity, variant &amp; category</button>
               <button type="button" id="cancel-edit" class="quiet" hidden>Cancel edit</button>
@@ -118,8 +120,19 @@ export function renderShell(root: HTMLElement) {
 `;
 }
 
-function itemInfo(item: Item) {
-  return `<span class="item-info"><span class="item-name">${esc(item.name)}</span>${item.variant ? `<span class="variant">${esc(item.variant)}</span>` : ''}</span>
+export function renderSuggestions(el: HTMLElement, items: ItemDetails[]) {
+  el.hidden = !items.length;
+  el.innerHTML = items.length ? `<p>From past lists</p><ul>${items.map((item, index) => {
+    const details = [item.variant, item.quantity, categories[item.category].label].filter(Boolean).join(' · ');
+    return `<li><button type="button" class="quiet" data-suggestion="${index}">
+      <strong>${esc(item.name)}</strong><span class="variant">${esc(details)}</span>
+    </button></li>`;
+  }).join('')}</ul>` : '';
+}
+
+function itemInfo(item: Item, needsReview = false) {
+  return `<span class="item-info"><span class="item-name">${esc(item.name)}</span>${item.variant ? `<span class="variant">${esc(item.variant)}</span>` : ''}
+    ${needsReview ? '<span class="needs-review">Needs review</span>' : ''}</span>
     ${item.quantity ? `<span class="quantity">${esc(item.quantity)}</span>` : ''}`;
 }
 
@@ -135,7 +148,7 @@ export function renderItems(el: HTMLElement, items: Item[], editable: boolean, p
       <ul>${subset.map(item => `<li>
         <button type="button" class="item-toggle${item.checked && previous.get(item.id) === false ? ' just-checked' : ''}"
           data-toggle="${esc(item.id)}" data-focus="toggle-${esc(item.id)}" aria-pressed="${item.checked}">
-          <span class="checkbox">${item.checked ? icon('check', 15) : ''}</span>${itemInfo(item)}
+          <span class="checkbox">${item.checked ? icon('check', 15) : ''}</span>${itemInfo(item, !item.checked && item.carry_count > 3)}
         </button>
         <button type="button" class="edit" aria-label="Edit ${esc(item.name)}" data-edit="${esc(item.id)}"
           data-focus="edit-${esc(item.id)}" ${editable ? '' : 'disabled'}>${icon('edit', 16)} Edit</button>

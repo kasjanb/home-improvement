@@ -11,7 +11,6 @@ Features to check, add, remove or improve, plus ideas. Move an item to the READM
 
 ## Features to add
 
-- **Dictation:** left out on purpose. In Shopping List Pal, dictation only fills the text box and you still have to tap Add. If it comes back, it should add the task directly.
 - **Assign to someone:** for example "Bob" on a household task, with a filter for "my household tasks".
 - **Reminders:** push notifications before a task is due or once it is overdue. This needs web push and a scheduled job.
 - **Checklist inside a task:** ticks for sub-steps, building on Notes.

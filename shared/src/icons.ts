@@ -3,7 +3,6 @@ const paths = {
   check: '<path d="m5 12 4 4L19 6"/>',
   history: '<path d="M4 12a8 8 0 1 1 2 5M4 7v5h5m3-4v4l3 2"/>',
   list: '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>',
-  mic: '<rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2m-7 9v3m-3 0h6"/>',
   edit: '<path d="m5 15 10-10 4 4-10 10-5 1zm8-8 4 4"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
   settings: '<path d="M4 7h16M4 17h16m-11-3v6m6-16v6"/>',

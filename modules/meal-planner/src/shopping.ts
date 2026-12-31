@@ -1,12 +1,7 @@
 import type { SupabaseClient } from '@home-improvement/shared/auth';
 import { backend, ShopError } from '../../shopping-list-pal/src/backend';
-import { suggestCategory } from '../../shopping-list-pal/src/model';
+import { itemKey, suggestCategory } from '../../shopping-list-pal/src/model';
 import type { Ingredient } from './model';
-
-function itemKey({ name, variant }: Ingredient) {
-  const normalise = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
-  return JSON.stringify([normalise(name), normalise(variant)]);
-}
 
 export async function transferIngredients(
   client: SupabaseClient,

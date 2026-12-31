@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { Category, Item, Trip } from '../src/model';
+import type { Category, Item, ItemDetails, Trip } from '../src/model';
 import type { SpendLine, TripSpend } from '../src/spending';
 
 type Spend = Omit<TripSpend, 'lines_pence' | 'line_count' | 'counted_pence'> & { lines: SpendLine[] };
@@ -126,22 +126,23 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
   const items: Item[] = [];
   const finishCalls: string[][] = [];
   const history: Trip[] = [];
+  const suggestions: ItemDetails[] = [];
   const channels = new Set<Channel>();
   const current = () => items.filter(item => item.trip_id === trip);
   const notify = (table: string) => channels.forEach(channel => channel(table));
   const add = (name: string, category: Category, quantity = '', variant = '', checked = false) => {
-    items.push({ id: randomUUID(), trip_id: trip, name, category, quantity, variant, checked });
+    items.push({ id: randomUUID(), trip_id: trip, name, category, quantity, variant, checked, carry_count: 0 });
     notify('shopping_items');
   };
   const finish = (carryOver = false) => {
     const unbought = current().filter(item => !item.checked);
     history.unshift({ id: trip, completed_at: new Date().toISOString(), total: current().length, bought: current().length - unbought.length });
     trip = randomUUID();
-    if (carryOver) for (const { name, category, quantity, variant } of unbought) items.push({ id: randomUUID(), trip_id: trip, name, category, quantity, variant, checked: false });
+    if (carryOver) for (const item of unbought) items.push({ ...item, id: randomUUID(), trip_id: trip, carry_count: item.carry_count + 1 });
     notify('shopping_trips');
   };
   return {
-    add, finish, current, finishCalls, spends, imports, aliases, scanRequests, failSave: () => { failNextSave = true; },
+    add, finish, current, suggestions, finishCalls, spends, imports, aliases, scanRequests, failSave: () => { failNextSave = true; },
     loseReply: () => { loseNextReply = true; },
     scanReply: (status: number, body: unknown) => { scanReplies.push({ status, body }); },
     logged(store: string, purchased_on: string, paid_pence: number, lines: [string, number, Category?][]) {
@@ -195,7 +196,7 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
         if (url.pathname.endsWith('/shopping_snapshot')) {
           return reply(who === 'outsider'
             ? { member: false, tripId: null, items: [], history: [] }
-            : { member: true, tripId: trip, items: current(), history });
+            : { member: true, tripId: trip, items: current(), history, suggestions });
         }
         if (who === 'outsider') return reply({ code: '42501', message: 'Not approved' }, 403);
         if (url.pathname === '/functions/v1/scan-receipt') {
@@ -458,28 +459,57 @@ test('does not open the list for an unapproved Google account', async ({ context
   await expect(page.getByText('Private grocery item')).toHaveCount(0);
 });
 
-test('puts dictated text and quantity into a reviewable draft', async ({ context, page }) => {
-  await fakeHousehold().connect(context);
-  await context.addInitScript(() => {
-    Object.defineProperty(window, 'SpeechRecognition', {
-      value: class extends EventTarget {
-        start() {
-          const result = new Event('result');
-          Object.defineProperty(result, 'results', { value: [[{ transcript: 'two lemons' }]] });
-          this.dispatchEvent(result);
-          this.dispatchEvent(new Event('end'));
-        }
-      },
-    });
-  });
+test('suggests repeat products, skips active matches and fills an editable draft', async ({ context, page }) => {
+  const household = fakeHousehold();
+  household.suggestions.push(
+    { name: 'Crisps', variant: 'Sea salt', quantity: '2 packs', category: 'snacks' },
+    { name: 'Crisps', variant: 'Ready salted', quantity: '1 pack', category: 'snacks' },
+    { name: 'Cream crackers', variant: '', quantity: '1 box', category: 'snacks' },
+  );
+  await household.connect(context);
   await page.goto(`./${route}`);
-  await page.getByRole('button', { name: 'Dictate item' }).click();
-  await expect(page.getByLabel('Add something to the list')).toHaveValue('lemons');
-  await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('2');
-  await expect(page.getByText('Your list is empty')).toBeVisible();
-  await page.getByRole('combobox', { name: 'Category', exact: true }).selectOption('other');
-  await page.getByRole('button', { name: 'Add item', exact: true }).click();
-  await expect(page.getByRole('heading', { name: 'Other aisles' })).toBeVisible();
+  const name = page.getByLabel('Add something to the list');
+  const add = page.getByRole('button', { name: 'Add item', exact: true });
+  for (const [product, category] of [['Crisps', 'Snacks'], ['Toilet paper', 'Home Use'], ['Kitchen foil', 'Misc.']]) {
+    await name.fill(product);
+    if (product === 'Crisps') {
+      await page.getByRole('button', { name: 'Quantity, variant & category' }).click();
+      await page.getByLabel('Variant', { exact: true }).fill('SEA SALT');
+    }
+    await add.click();
+    await expect(page.getByRole('heading', { name: category, exact: true })).toBeVisible();
+  }
+  await name.fill('cr');
+  const suggestions = page.getByRole('group', { name: 'Suggestions from past lists' });
+  await expect(suggestions.getByRole('button')).toHaveText([/Crisps.*Ready salted/, /Cream crackers/]);
+  const output = process.env.SHOPPING_SCREENSHOTS;
+  if (output) await page.screenshot({ path: join(output, 'shopping-suggestions-categories-phone.png'), fullPage: true, animations: 'disabled' });
+  await suggestions.getByRole('button', { name: /Ready salted/ }).click();
+  await expect(name).toHaveValue('Crisps');
+  await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('1 pack');
+  await expect(page.getByLabel('Variant', { exact: true })).toHaveValue('Ready salted');
+  const category = page.getByRole('combobox', { name: 'Category', exact: true });
+  await expect(category).toHaveValue('snacks');
+  expect(household.current()).toHaveLength(3);
+  await name.fill('Kitchen paper');
+  await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('');
+  await expect(category).toHaveValue('');
+  await expect(page.getByRole('option', { name: 'Automatic: Home Use' })).toBeAttached();
+});
+
+test('marks unchecked items for review starting with the fourth carry-over', async ({ context, page }) => {
+  const household = fakeHousehold();
+  household.add('Kitchen foil', 'misc');
+  for (let i = 0; i < 3; i++) household.finish(true);
+  await household.connect(context);
+  await page.goto(`./${route}`);
+  const item = page.getByRole('button', { name: /^Kitchen foil/, pressed: false });
+  await expect(item).toBeVisible();
+  await expect(item).not.toContainText('Needs review');
+  household.finish(true);
+  await expect(item).toContainText('Needs review');
+  await item.click();
+  await expect(page.getByRole('button', { name: 'Kitchen foil', exact: true, pressed: true })).toBeVisible();
 });
 
 test('renders the list and history on a narrow phone screen', async ({ context, page }) => {

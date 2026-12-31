@@ -69,7 +69,7 @@ async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item
       if (data.p_trip !== state.tripId || data.p_item !== null) return reply({ message: 'Unexpected write' }, 400);
       if (data.p_name === state.failItem) return reply({ message: 'Item save failed' }, 503);
       items.push({
-        id: `item-${items.length + 1}`, trip_id: data.p_trip, checked: false,
+        id: `item-${items.length + 1}`, trip_id: data.p_trip, checked: false, carry_count: 0,
         name: data.p_name, quantity: data.p_quantity, variant: data.p_variant, category: data.p_category,
       });
       return reply(null);
@@ -122,7 +122,7 @@ test('creates a recipe, keeps a failed draft, edits and reorders steps, then del
 
 test('skips duplicates, categorises shopping ingredients and retries just the unfinished selection', async ({ context, page }) => {
   const state = await stub(context, [sample], [
-    { id: 'lemon', trip_id: 'trip-1', checked: true, name: 'LEMON', quantity: '2', variant: 'unwaxed', category: 'produce' },
+    { id: 'lemon', trip_id: 'trip-1', checked: true, carry_count: 0, name: 'LEMON', quantity: '2', variant: 'unwaxed', category: 'produce' },
   ]);
   await page.goto('./#/meal-planner');
   await page.getByRole('button', { name: `Open ${sample.title}` }).click();
@@ -151,6 +151,22 @@ test('skips duplicates, categorises shopping ingredients and retries just the un
   await ingredients.getByRole('button', { name: 'Add to Shopping List Pal' }).click();
   await expect(ingredients.getByRole('status')).toContainText('That shopping list closed.');
   expect(state.items.some(item => item.trip_id === 'trip-2')).toBe(false);
+});
+
+test('sends snacks and kitchen supplies to their shopping categories', async ({ context, page }) => {
+  const recipe = { ...sample, ingredients: [
+    { name: 'Crackers', quantity: '1 pack', variant: '' },
+    { name: 'Kitchen paper', quantity: '1 roll', variant: '' },
+    { name: 'Kitchen foil', quantity: '1 roll', variant: '' },
+  ] };
+  const state = await stub(context, [recipe]);
+  await page.goto('./#/meal-planner');
+  await page.getByRole('button', { name: `Open ${recipe.title}` }).click();
+  const ingredients = page.getByRole('region', { name: 'Ingredients' });
+  for (const checkbox of await ingredients.getByRole('checkbox').all()) await checkbox.check();
+  await ingredients.getByRole('button', { name: 'Add to Shopping List Pal' }).click();
+  await expect(ingredients.getByRole('status')).toContainText('Added 3');
+  expect(state.items.map(item => item.category)).toEqual(['snacks', 'home_use', 'misc']);
 });
 
 test('shows setup and offline states and renders the phone view in both themes', async ({ context, page }) => {

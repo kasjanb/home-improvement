@@ -49,6 +49,14 @@ test('normalises receipt wording, sizes and abbreviations', () => {
   assert.equal(storeFor('Co-op', ["Sainsbury's"], "Sainsbury's"), 'Co-op');
 });
 
+test('matches and keeps the category of a household item on a receipt', () => {
+  const options = candidatesFor([item('foil', 'Kitchen foil', '', 'misc')], []);
+  const receipt = { ...sainsburys, items: [{ ...sainsburys.items[0], label: 'KITCHEN FOIL' }] };
+  const { rows } = buildReview(receipt, options, []);
+  assert.deepEqual(rows[0].choice, { type: 'item', id: 'foil' });
+  assert.equal(receiptLines(rows, options)[0].category, 'misc');
+});
+
 test('suggests abbreviated matches without preselecting them, and respects sizes', () => {
   // Expanded abbreviations that spell out exactly one list item, size included, are preselected.
   assert.deepEqual(matchLine('JS SEMI SKMD MILK 2PT', candidates, []).choice, { type: 'item', id: 'milk' });

@@ -1,7 +1,7 @@
 import { approvalGate } from '@home-improvement/shared/auth';
 import type { ModuleSession, MountedModule } from '@home-improvement/shared/module';
 import { ShopError } from './backend';
-import { categories, splitDictation, suggestCategory, type Category, type Item } from './model';
+import { categories, matchingSuggestions, suggestCategory, type Category, type Item, type ItemDetails } from './model';
 import { londonDate, parsePence, penceInput } from './money';
 import { rangeDates, renderReport, type RangeKey, type ReportState } from './report-view';
 import { spendingApi, spendingMissing, type ProductPrices, type SpendLine } from './spending';
@@ -9,7 +9,7 @@ import { extraRow, readSpendEditor, reconcileText, renderBudget, renderSpendEdit
 import { createScanner } from './scan';
 import { forgetOffline, pendingOffline, ShopSync } from './sync';
 import { date } from './text';
-import { renderHistory, renderItems, renderPastEditor, renderShell } from './view';
+import { renderHistory, renderItems, renderPastEditor, renderShell, renderSuggestions } from './view';
 import './style.css';
 
 export { forgetOffline, pendingOffline };
@@ -45,6 +45,8 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   let tab: 'list' | 'history' | 'spending' = 'list';
   let busy = false;
   let editing: Item | null = null;
+  let chosenSuggestion: ItemDetails | null = null;
+  let suggestions: ItemDetails[] = [];
   let finishTarget: string | null = null;
   let removeTarget: Item | null = null;
   let opened: string | null = null;
@@ -100,10 +102,11 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     el('list-page').hidden = tab !== 'list';
     el('history-page').hidden = tab !== 'history';
     el('spending-page').hidden = tab !== 'spending';
-    for (const control of [input('item-name'), input('quantity'), input('variant'), category, button('submit-item'), button('voice'), button('remove-item')]) {
+    for (const control of [input('item-name'), input('quantity'), input('variant'), category, button('submit-item'), button('remove-item')]) {
       control.disabled = !canEdit;
     }
     if (editing && !items.some(item => item.id === editing?.id)) resetForm();
+    refreshSuggestions();
     if (tab === 'list') {
       const checked = items.filter(item => item.checked).length;
       el('count').textContent = `${checked} of ${items.length} picked up`;
@@ -134,29 +137,45 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     el('details').hidden = !show;
   }
 
-  function refreshSuggestion() {
+  function refreshCategory() {
     const suggested = suggestCategory(input('item-name').value);
     category.options[0].text = `Automatic: ${categories[suggested].label}`;
   }
 
+  function refreshSuggestions() {
+    const next = shop?.ready && !busy && tab === 'list' && !editing && !chosenSuggestion
+      ? matchingSuggestions(input('item-name').value, shop.snapshot?.suggestions ?? [], shop.items)
+      : [];
+    if (next.length === suggestions.length && next.every(({ name, variant, quantity, category }, index) => {
+      const current = suggestions[index];
+      return name === current.name && variant === current.variant && quantity === current.quantity && category === current.category;
+    })) return;
+    suggestions = next;
+    renderSuggestions(el('item-suggestions'), suggestions);
+  }
+
   function resetForm() {
     editing = null;
+    chosenSuggestion = null;
     form.reset();
     el('item-label').textContent = 'Add something to the list';
     button('submit-item').setAttribute('aria-label', 'Add item');
     el('submit-item').querySelector('span')!.textContent = 'Add';
     button('cancel-edit').hidden = true;
     button('remove-item').hidden = true;
-    refreshSuggestion();
+    refreshCategory();
+    refreshSuggestions();
     showDetails(false);
   }
 
   function edit(item: Item) {
     editing = item;
+    chosenSuggestion = null;
     input('item-name').value = item.name;
     input('quantity').value = item.quantity;
     input('variant').value = item.variant;
-    refreshSuggestion();
+    refreshCategory();
+    refreshSuggestions();
     category.value = item.category;
     el('item-label').textContent = 'Edit item';
     button('submit-item').setAttribute('aria-label', 'Save item');
@@ -181,7 +200,31 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     removeTarget = null;
     if (item && removeDialog.returnValue === 'remove') void removeItem(item);
   };
-  input('item-name').oninput = refreshSuggestion;
+  input('item-name').oninput = () => {
+    if (chosenSuggestion) {
+      if (input('quantity').value === chosenSuggestion.quantity) input('quantity').value = '';
+      if (input('variant').value === chosenSuggestion.variant) input('variant').value = '';
+      if (category.value === chosenSuggestion.category) category.value = '';
+      chosenSuggestion = null;
+    }
+    refreshCategory();
+    refreshSuggestions();
+  };
+  el('item-suggestions').onclick = event => {
+    const choice = (event.target as HTMLElement).closest<HTMLElement>('[data-suggestion]');
+    if (!choice || !shop?.ready || editing || busy) return;
+    const item = suggestions[Number(choice.dataset.suggestion)];
+    if (!item) return;
+    chosenSuggestion = item;
+    input('item-name').value = item.name;
+    input('quantity').value = item.quantity;
+    input('variant').value = item.variant;
+    category.value = item.category;
+    refreshCategory();
+    refreshSuggestions();
+    showDetails(true);
+    input('item-name').focus();
+  };
   button('list-tab').onclick = () => { tab = 'list'; render(); };
   button('history-tab').onclick = () => { tab = 'history'; render(); };
   button('spending-tab').onclick = () => { tab = 'spending'; render(); };
@@ -463,58 +506,6 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     }
     if (version === historyVersion) render();
   };
-
-  interface Recognition extends EventTarget {
-    lang: string;
-    start(): void;
-    stop(): void;
-  }
-  const speechWindow = window as Window & {
-    SpeechRecognition?: new () => Recognition;
-    webkitSpeechRecognition?: new () => Recognition;
-  };
-  const Speech = speechWindow.SpeechRecognition ?? speechWindow.webkitSpeechRecognition;
-  let stopDictation = () => {};
-  if (Speech) {
-    const voice = button('voice');
-    voice.hidden = false;
-    let listening: Recognition | null = null;
-    stopDictation = () => listening?.stop();
-    voice.onclick = () => {
-      if (listening) { listening.stop(); return; }
-      const current = shop;
-      const recognition = new Speech();
-      recognition.lang = navigator.language;
-      const stop = () => { listening = null; voice.setAttribute('aria-pressed', 'false'); };
-      recognition.addEventListener('result', event => {
-        const { results } = event as Event & { results: ArrayLike<ArrayLike<{ transcript: string }>> };
-        if (shop !== current || !results[0]?.[0]) return;
-        const draft = splitDictation(results[0][0].transcript);
-        input('item-name').value = draft.name.slice(0, 100);
-        if (draft.quantity) {
-          input('quantity').value = draft.quantity;
-          showDetails(true);
-        }
-        refreshSuggestion();
-        input('item-name').focus();
-        showNotice('Dictation added to the draft. Review it, then tap Add or Save.');
-      });
-      recognition.addEventListener('error', () => {
-        if (shop === current) showNotice('Dictation couldn’t start or hear you. Try typing or the microphone on your keyboard.');
-        stop();
-      });
-      recognition.addEventListener('end', stop);
-      try {
-        listening = recognition;
-        voice.setAttribute('aria-pressed', 'true');
-        recognition.start();
-      } catch (error) {
-        stop();
-        showNotice('Dictation is unavailable. Try typing or the microphone on your keyboard.');
-        console.error('Starting shopping dictation failed', error);
-      }
-    };
-  }
 
   async function loadSpending() {
     const current = shop;
@@ -809,7 +800,6 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     authenticate: () => shop?.authenticate(),
     pending: () => shop?.pending ?? 0,
     unmount() {
-      stopDictation();
       shop?.dispose(false);
       shop = null;
       scanner.close();

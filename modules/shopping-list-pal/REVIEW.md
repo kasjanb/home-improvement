@@ -2,14 +2,6 @@
 
 ## Features to review
 
-### Dictation: add directly or remove
-
-User feedback:
-
-> I think we can give the dictation option a miss, it doesn't add the itesm directly to the list just creates speach to text and you still need to click add manually it's not good function in the Shopping List Pal I feel, probably add it to the review list
-
-Review whether dictation should add an item directly or whether to remove the in-app microphone and leave phone-keyboard dictation available. The current behavior is unchanged.
-
 ### Finish and carry over unchecked items: check in a real shop
 
 User request:
@@ -22,15 +14,17 @@ To check after the next shop:
 
 - Leave something unchecked, finish with **carry over**, and confirm it appears on both phones' new list.
 - Open the trip in **Trip history** and check the item shows as **Skipped**.
-- Decide whether items that keep getting carried over (for example, something out of stock for weeks) should eventually stop, or be marked somehow. Right now they're carried over every time until bought or removed.
+- On the fourth consecutive carry-over, an unchecked item stays on the list and shows **Needs review** on both phones. Buying or removing it ends that streak. Counts start with carry-overs after this update; older trips don't record which rows were carried.
 
-### Spending: defaults to confirm
+### Repeat items and categories
 
-Spending tracking uses these defaults until the household confirms or changes them:
+The list suggests past products while you type, excluding the same name and variant if already on the current list. Tap a suggestion to fill in a draft, then review and add it. New products can be automatically sorted into **Snacks**, **Home Use** (toilet/kitchen paper), and **Misc.** (kitchen foil and similar supplies); existing items keep their categories.
 
-- **Budget amount:** the budget counts what was paid by card or cash after Nectar or Sparks. Basket value before redeeming rewards isn't shown separately.
-- **Weeks:** weeks start on Monday, in UK time (Europe/London). Months are calendar months. Totals use the receipt date, not the day it was typed in.
-- **Price comparisons:** these will compare exact products only, matched by name and variant at the same store. They won't compare equivalents across stores, such as Sainsbury's versus M&S own-brand milk.
+### Spending: confirmed defaults
+
+- **Budget amount:** use the amount actually paid by card or cash on the receipt, after Nectar or Sparks discounts. Basket value before redeeming rewards isn't shown separately.
+- **Weeks:** Monday to Sunday in UK time (Europe/London). Months are calendar months. Totals use the receipt date, not the day it was typed in.
+- **Price comparisons:** only the exact same product (name and variant) at the same store. There are no cross-store comparisons.
 - **Trips without a receipt total:** a confirmed receipt total always counts, even if item prices are missing. Item prices alone count only when **Every item on the receipt has a price** is ticked. Otherwise they're shown separately as priced on trips with no total.
 
 ### Receipt scanning (Phase 3): check with real receipts
@@ -52,7 +46,7 @@ Before relying on it, try it on 5–10 real Sainsbury's and M&S receipts and che
 
 **First real use (31 Dec 2026) and fixes:**
 
-- Reading often timed out or said it couldn't read the receipt, needing 3–4 tries. The function now asks Gemini to think less (it only needs to copy printed text, and its default high thinking was running past the time limit), allows up to 110 seconds, and quietly retries once if Google is briefly overloaded or returns an unreadable answer. Each failed try still uses one of the 20 daily scans. Check whether reading now works first time.
+- Reading often timed out or said it couldn't read the receipt, needing 3–4 tries. The function now asks Gemini to think less (it only needs to copy printed text, and its default high thinking was running past the time limit), allows up to 110 seconds, and quietly retries once if Google is briefly overloaded or returns an unreadable answer. Check whether reading now works first time.
 - A scanned M&S receipt added with **Log a shop** didn't show in the week or month totals. The saving and totals code counts logged shops, so the likeliest cause is a misread receipt date (for example the wrong year), which puts the shop outside this week and month. The prompt now spells out UK day-first dates and to ignore offer expiry dates. The review also warns when the date is more than two weeks ago, or when no date could be read. **To fix that shop:** open it in **Trip history**, check the date under the shop, tap **Edit spending** and correct **Receipt date**. If the date was right and it still isn't counted, report it.
 - [ ] Reading works first time on most receipts.
 - [ ] The receipt date is right, and the warning appears if it isn't recent.
