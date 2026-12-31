@@ -1,0 +1,38 @@
+.mod-contacts-trades { max-width: 740px; margin-inline: auto; }
+.mod-contacts-trades .contacts-toolbar {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 10px; align-items: end;
+}
+.mod-contacts-trades label > :is(input, select, textarea) { display: block; margin-top: 3px; }
+.mod-contacts-trades .contacts-summary { font-size: .85rem; color: var(--muted); margin: 14px 0 8px; }
+.mod-contacts-trades .contacts-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.mod-contacts-trades :is(.contacts-card, .contacts-status) {
+  min-width: 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper);
+}
+.mod-contacts-trades .contacts-status { margin-bottom: 12px; }
+.mod-contacts-trades .contacts-status button { margin-top: 8px; }
+.mod-contacts-trades .contacts-card-header {
+  display: flex; flex-wrap: wrap; align-items: start; justify-content: space-between; gap: 4px 10px;
+}
+.mod-contacts-trades .contacts-card h3 { font-size: 1.05rem; overflow-wrap: anywhere; }
+.mod-contacts-trades .contacts-tag {
+  color: var(--action); background: var(--soft); border-radius: 6px; padding: 2px 7px; font-size: .76rem;
+}
+.mod-contacts-trades .contacts-role { font-size: .9rem; color: var(--muted); overflow-wrap: anywhere; }
+.mod-contacts-trades .contacts-links { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 5px; }
+.mod-contacts-trades .contacts-links > * {
+  display: inline-flex; align-items: center; min-height: 44px; max-width: 100%; min-width: 0;
+  padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px;
+  color: var(--action); font-size: .87rem; overflow-wrap: anywhere; white-space: pre-line;
+}
+.mod-contacts-trades .contacts-links > a:focus-visible,
+.mod-contacts-trades textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.mod-contacts-trades .contacts-notes {
+  margin-top: 8px; font-size: .88rem; overflow-wrap: anywhere; white-space: pre-wrap;
+}
+.mod-contacts-trades .contacts-actions { display: flex; gap: 8px; margin-top: 9px; }
+.mod-contacts-trades dialog { max-height: calc(100dvh - 24px); overflow-y: auto; }
+.mod-contacts-trades fieldset { border: 0; margin: 10px 0; padding: 0; display: grid; gap: 8px; min-inline-size: 0; }
+.mod-contacts-trades textarea {
+  width: 100%; min-height: 44px; padding: 7px 9px; border: 1px solid var(--field-line); border-radius: 10px;
+  background: var(--field); color: var(--field-ink); font: inherit; font-size: 1rem; resize: vertical;
+}
