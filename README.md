@@ -33,7 +33,7 @@ Home Hub signs in from one address, `https://kasjanb.github.io/home-improvement/
 - Make sure **Redirect URLs** allows that address. `https://kasjanb.github.io/home-improvement/**` covers it, along with any future address on the site.
 - For local development, also add `http://localhost:5173/`.
 
-See [the Shopping List Pal setup](modules/shopping-list-pal/README.md#set-up-the-backend) for configuring the Google provider and first-time approvals on a new installation. Approvals live in `public.household_members`, not the legacy `shopping_members` table.
+See [the Shopping List Pal setup](modules/shopping-list-pal/README.md#set-up-the-backend) for configuring the Google provider. Approvals live in `public.household_members`, not the legacy `shopping_members` table.
 
 ### Households
 
@@ -41,7 +41,9 @@ Sign in with Google from an invite link to join or create a household. Each pers
 
 The **Admin** menu manages households, owner invites, scanning, platform settings, audit history and deleted shared recipes. It does not open another household's private data. While the multi-household switch is off, the admin can prepare owner invites, but nobody can redeem them or create or redeem member invites.
 
-For initial setup only, the project operator can add the first admin's Auth user ID to `public.platform_admins` in the Supabase dashboard. If manually provisioning members during setup, set `user_id`, `household_id` and `role` on `public.household_members`; a user-only insert defaults to a member of **Our home**. Use the app's invites after setup.
+**Set up the first platform admin:** Sign in to Home Hub once with your primary Google account. In the Supabase dashboard, go to **Authentication → Users**, find that account and copy its user ID. In **Table Editor → public → platform_admins**, choose **Insert row**, set `user_id` to that ID, and save. Record the change in the audit log as described in [Diagnostics](#diagnostics). Reopen Home Hub to load **Admin**. For a fresh project that needs a founding member, the operator can add a `public.household_members` row with the user's `user_id`, an explicit `household_id` from `public.households`, and `role` set to `owner`. Audit that change too. Use invites after setup.
+
+**Invite a second household:** In Home Hub, choose **Menu → Admin → Owner invites → Create owner invite**. Copy the link and open it in a separate browser profile or private window, then sign in with the second Google account and name its household. Use **Settings** to issue a member invite instead if the second account should join the same household. First-time Google accounts need **Allow new users to sign up** enabled in Supabase Auth; signing in alone does not grant household access.
 
 ### Session lifetime
 
@@ -112,4 +114,23 @@ Restore into a **new, empty** Supabase project (restoring accounts over existing
 - **Site or backend out of date:** check **Actions → Home Improvement Pages** and, after backend changes, **Actions → Supabase migrations**. In the app, use **Menu → Check for updates**.
 - **Every receipt scan says Sign in again:** set the Actions repository variable `SUPABASE_FUNCTIONS_NO_VERIFY_JWT` to `true`, then rerun **Supabase migrations**. The function still verifies household access. Don't change this in the Supabase dashboard; deployment would undo it.
 - **An unapplied migration sorts before the last applied one:** use the workflow's **include_all** option only if the migrations are independent. Otherwise fix the unapplied migration in the repository.
-- **Membership or invites:** check Settings or the audited Admin menu. For full diagnostics use the Supabase dashboard with two-factor sign-in, not another household's account.
+- **Membership or invites:** check Settings or the audited Admin menu. Full data access for diagnostics and fixes is available **only in the Supabase dashboard**. The app has no impersonation or access to another household's private data, even for platform admins.
+
+### Dashboard hardening checklist
+
+- [ ] Enable two-factor authentication on your Supabase account and on the Google and GitHub accounts you use to sign in.
+- [ ] Keep the Supabase organization membership limited to the project operator.
+- [ ] Record every manual data change: in **Table Editor → public → platform_audit_log**, insert a row with `action` set to `manual`, your Auth ID as `actor`, and the affected `household_id` or `target_user` when applicable. In `details`, record what changed and why without copying private data.
+
+Prefer read-only diagnostics in the dashboard. For example, an open shopping list is the non-removed items on the active trip for one explicit household. Read-only SQL reference (`:household_id` is a placeholder for the household UUID):
+
+```sql
+select i.name, i.quantity, i.checked
+from public.shopping_items i
+join public.shopping_trips t on (t.household_id, t.id) = (i.household_id, i.trip_id)
+where t.household_id = :household_id
+  and t.completed_at is null and i.removed_at is null
+order by i.name;
+```
+
+Review logging volume and data exposure before considering the optional `pgaudit` extension for dashboard access.

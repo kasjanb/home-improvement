@@ -6,10 +6,11 @@ applyTo: "supabase/**"
 ## Map and ownership
 - `migrations/` is one global `NNN_snake_case.sql` sequence. Find module-owned tables/RPCs in the matching area guide.
 - Platform ownership: `003` membership; `020` session cutoff; `021` households, profiles, invites, platform settings/admin/audit and access helpers; `027` onboarding, settings and admin RPCs.
+- `031` enables household onboarding and removes the `household_members.household_id` default; all membership inserts must give the household explicitly.
 - Scanning: `013`/`016` add allowance/reservation/refund; `030` scopes spending, receipts and scan reservation. `functions/scan-receipt/index.ts` calls Gemini for both scan kinds.
 
 ## Tests and gotchas
-- `npm run test:db -w shared`: `households.test.mjs`, `catalogue.test.mjs` and `onboarding.test.mjs`.
+- `npm run test:db -w shared`: `households.test.mjs`, `catalogue.test.mjs`, `onboarding.test.mjs` and `go-live.test.mjs`.
 - `shared/tests/households.mjs` sets up two households and a nonmember; cover cross-household reads, writes and references.
 - `npm run test:db -w shopping-list-pal`: SQL, receipt matching and `scan-function.test.mjs`; `npm run test:db -w meal-planner` includes `scan-card.test.mjs`.
 - Run each affected module's DB script too. The catalogue checks table scope, definer review, search paths and write grants against the full schema.

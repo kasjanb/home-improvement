@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFile, readdir } from 'node:fs/promises';
+import { OUR_HOME } from '../../../shared/tests/households.mjs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { authSessions } from '../../../shared/tests/auth-fixture.mjs';
@@ -27,7 +28,7 @@ test('only approved household accounts share validated recipes and preserve step
 
     const [alice, bob, outsider] = [1, 2, 3].map(n => `00000000-0000-4000-8000-00000000000${n}`);
     await db.query('insert into auth.users (id) values ($1), ($2), ($3)', [alice, bob, outsider]);
-    await db.query('insert into public.household_members values ($1), ($2)', [alice, bob]);
+    await db.query('insert into public.household_members (user_id, household_id) values ($1, $3), ($2, $3)', [alice, bob, OUR_HOME]);
     async function as(id) {
       await db.exec('reset role; set role authenticated;');
       await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
@@ -100,7 +101,7 @@ test('card and receipt scans have separate daily allowances, and only the server
 
     const [alice, bob] = [1, 2].map(n => `00000000-0000-4000-8000-00000000000${n}`);
     await db.query('insert into auth.users (id) values ($1), ($2)', [alice, bob]);
-    await db.query('insert into public.household_members values ($1), ($2)', [alice, bob]);
+    await db.query('insert into public.household_members (user_id, household_id) values ($1, $3), ($2, $3)', [alice, bob, OUR_HOME]);
     const as = async (role, id = '') => {
       await db.exec(`reset role; set role ${role};`);
       await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);

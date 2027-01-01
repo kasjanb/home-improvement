@@ -1,16 +1,8 @@
 // Catalogue guard for multiple households. It inspects the database after every migration, so a new table,
 // function or grant can't skip household isolation unnoticed. Keep it forever.
-//
-// While a module is being moved to households, its objects sit in a PENDING list with the task that moves them.
-// When the task lands, delete its entries: the test fails if a pending object already complies or no longer
-// exists, so the lists only shrink. The go-live task (T10) empties them.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createHouseholds } from './households.mjs';
-
-// Tables whose rows belong to a household: household_id not null, and every policy uses current_household_id().
-const PENDING_TABLES = {
-};
 
 // Tables that aren't household-scoped by design. Clients get no table privileges at all; access is through RPCs.
 const RPC_ONLY_TABLES = {
@@ -19,7 +11,7 @@ const RPC_ONLY_TABLES = {
   household_invites: 'Invites; codes are stored hashed',
   household_invite_attempts: 'Per-person rate limit',
   user_profiles: 'Per-person preferred name, kept when someone leaves',
-  platform_admins: 'Platform admins, added by hand in the SQL Editor',
+  platform_admins: 'Platform admins, added by the operator in the Supabase dashboard',
   platform_settings: 'Safety switch and whole-app caps',
   platform_audit_log: 'Append-only audit log',
   shopping_scan_usage: 'Per-person daily scan allowance',
@@ -87,9 +79,6 @@ const REVIEWED_DEFINER = {
   household_leave: 'Removes only the caller from their current household',
 };
 
-const PENDING_DEFINER = {
-};
-
 // Functions that may check platform_is_admin(). It must never open household module data (plan 2.7).
 // Recipes are shared by design, so the recipe admin RPCs open no household's data. platform_require_admin() wraps
 // platform_is_admin(), so the same rule applies to it.
@@ -142,13 +131,11 @@ test('catalogue guard: every table, function and grant is household-scoped or re
         if (table.granted) problems.push(`${table.name}: RPC-only table has client privileges`);
       } else if (SHARED_TABLES[table.name]) {
         // Reviewed individually in its module's tests.
-      } else if (PENDING_TABLES[table.name]) {
-        if (householdScoped(table)) problems.push(`${table.name}: now household-scoped; remove it from PENDING_TABLES (${PENDING_TABLES[table.name]})`);
       } else if (!householdScoped(table)) {
         problems.push(`${table.name}: needs a not-null household_id and policies using current_household_id(), or a reviewed allowlist entry`);
       }
     }
-    for (const name of [...Object.keys(PENDING_TABLES), ...Object.keys(RPC_ONLY_TABLES), ...Object.keys(SHARED_TABLES)]) {
+    for (const name of [...Object.keys(RPC_ONLY_TABLES), ...Object.keys(SHARED_TABLES)]) {
       if (!byName.has(name)) problems.push(`${name}: allowlisted but doesn't exist; remove the entry`);
     }
 
@@ -160,18 +147,15 @@ test('catalogue guard: every table, function and grant is household-scoped or re
     const names = new Set(functions.map(fn => fn.name));
     for (const fn of functions) {
       if (!fn.empty_path) problems.push(`${fn.name}: must set search_path = ''`);
-      if (fn.definer && !REVIEWED_DEFINER[fn.name] && !PENDING_DEFINER[fn.name] && !PLATFORM_RPCS.has(fn.name)) {
+      if (fn.definer && !REVIEWED_DEFINER[fn.name] && !PLATFORM_RPCS.has(fn.name)) {
         problems.push(`${fn.name}: security definer function is not on the reviewed list`);
-      }
-      if (PENDING_DEFINER[fn.name] && fn.body.includes('current_household_id')) {
-        problems.push(`${fn.name}: now uses current_household_id(); move it from PENDING_DEFINER (${PENDING_DEFINER[fn.name]}) to REVIEWED_DEFINER`);
       }
       if (fn.name !== 'platform_is_admin' && /platform_is_admin|platform_require_admin/.test(fn.body) && !PLATFORM_RPCS.has(fn.name)) {
         problems.push(`${fn.name}: checks platform_is_admin() or platform_require_admin() but isn't a reviewed platform RPC`);
       }
       if (fn.anon && !ANON_EXECUTE.has(fn.name)) problems.push(`${fn.name}: signed-out requests can run it`);
     }
-    for (const name of [...Object.keys(REVIEWED_DEFINER), ...Object.keys(PENDING_DEFINER), ...ANON_EXECUTE]) {
+    for (const name of [...Object.keys(REVIEWED_DEFINER), ...ANON_EXECUTE]) {
       if (!names.has(name)) problems.push(`${name}: allowlisted function doesn't exist; remove the entry`);
     }
 

@@ -45,7 +45,7 @@ export async function applyMigrations(db, { from = 0, before = Infinity } = {}) 
 
 // Returns { db, A, B, users, as, sql, one, admin, expireSession, leaks, close }.
 // users: a1 (A owner and platform admin), a2 (A owner), b1 (B owner), b2 (B member), outsider (no household).
-export async function createHouseholds() {
+export async function createHouseholds({ invitesEnabled = true } = {}) {
   const db = new PGlite();
   await supabaseShell(db);
   await applyMigrations(db);
@@ -65,10 +65,8 @@ export async function createHouseholds() {
   await db.query("insert into public.household_members (user_id, household_id, role) values ($1, $3, 'owner'), ($2, $3, 'owner')",
     [users.a1, users.a2, A]);
   await db.query('insert into public.platform_admins (user_id) values ($1)', [users.a1]);
-  // Production keeps the switch off until go-live; the harness turns it on only to create B.
-  await db.exec('update public.platform_settings set multi_household_enabled = true where singleton');
   await db.query("insert into public.households (id, name, created_by) values ($1, 'Other home', $2)", [B, users.b1]);
-  await db.exec('update public.platform_settings set multi_household_enabled = false where singleton');
+  if (!invitesEnabled) await db.exec('update public.platform_settings set multi_household_enabled = false where singleton');
   await db.query("insert into public.household_members (user_id, household_id, role) values ($1, $3, 'owner'), ($2, $3, 'member')",
     [users.b1, users.b2, B]);
   await db.query('select public.household_seed($1)', [B]);

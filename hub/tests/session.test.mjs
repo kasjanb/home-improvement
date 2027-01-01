@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
+import { OUR_HOME } from '../../shared/tests/households.mjs';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -26,7 +27,7 @@ test('only an approved user with a live session under eight hours can access hou
     }
     const [alice, outsider, recent, expired, missing] = [1, 2, 3, 4, 5].map(n => `00000000-0000-4000-8000-00000000000${n}`);
     await db.query('insert into auth.users values ($1), ($2)', [alice, outsider]);
-    await db.query('insert into public.household_members values ($1)', [alice]);
+    await db.query('insert into public.household_members (user_id, household_id) values ($1, $2)', [alice, OUR_HOME]);
     await db.query(`insert into auth.sessions values
       ($1, $3, now() - interval '7 hours 59 minutes'),
       ($2, $3, now() - interval '8 hours')`, [recent, expired, alice]);

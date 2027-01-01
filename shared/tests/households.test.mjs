@@ -16,7 +16,7 @@ test('the foundation moves every approved person into "Our home" as an owner, wi
     await db.query("insert into public.contacts_trades_contacts (name, category) values ('Dave', 'Trades')");
     const before = (await db.query('select count(*)::int as n from public.contacts_trades_contacts')).rows[0].n;
 
-    await applyMigrations(db, { from: FOUNDATION });
+    await applyMigrations(db, { from: FOUNDATION, before: 31 });
 
     assert.deepEqual((await db.query('select id, name, disabled_at, scans_enabled from public.households')).rows,
       [{ id: OUR_HOME, name: 'Our home', disabled_at: null, scans_enabled: true }]);
@@ -30,7 +30,7 @@ test('the foundation moves every approved person into "Our home" as an owner, wi
     assert.deepEqual((await db.query('select actor, action, household_id, details from public.platform_audit_log')).rows,
       [{ actor: null, action: 'household_founded', household_id: OUR_HOME, details: { name: 'Our home', owners: 2 } }]);
 
-    // The SQL Editor approval still works and adds a member to "Our home".
+    // User-only approval worked during the single-household rollout.
     await db.query('insert into public.household_members values ($1)', [later]);
     assert.deepEqual((await db.query('select household_id, role from public.household_members where user_id = $1', [later])).rows,
       [{ household_id: OUR_HOME, role: 'member' }]);

@@ -30,7 +30,7 @@ test('household_context describes only the caller’s own household', async () =
     assert.deepEqual({ ...a1, members: undefined }, {
       status: 'member', household: { id: A, name: 'Our home' }, role: 'owner',
       me: { id: users.a1, preferred_name: null, display_name: 'Alice A' },
-      members: undefined, platformAdmin: true, invitesEnabled: false,
+      members: undefined, platformAdmin: true, invitesEnabled: true,
     });
     assert.deepEqual(a1.members.map(m => [m.display_name, m.role, m.me]), [['Adam A', 'owner', false], ['Alice A', 'owner', true]]);
 
@@ -72,7 +72,7 @@ test('everyone can set or clear their preferred name', async () => {
 });
 
 test('the safety switch keeps invites closed; the admin can only prepare owner invites', async () => {
-  const h = await createHouseholds();
+  const h = await createHouseholds({ invitesEnabled: false });
   try {
     await assert.rejects(call(h, 'a1', 'household_create_member_invite'), { code: 'HH001' });
     const invite = await call(h, 'a1', 'platform_create_owner_invite', 'For Carol');
@@ -267,7 +267,7 @@ test('leaving: members go freely, the last owner only when alone, and an emptied
 });
 
 test('platform RPCs are for the platform admin only and show membership, never module data', async () => {
-  const h = await createHouseholds();
+  const h = await createHouseholds({ invitesEnabled: false });
   try {
     const { A, B, users } = h;
     const calls = [

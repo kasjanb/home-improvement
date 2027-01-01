@@ -18,7 +18,7 @@ applyTo: "hub/**,shared/**"
 
 ## Tests and gotchas
 - `npm run test:db -w hub`: `session.test.mjs`.
-- `npm run test:db -w shared`: `households.test.mjs`, `catalogue.test.mjs`, `onboarding.test.mjs`.
+- `npm run test:db -w shared`: `households.test.mjs`, `catalogue.test.mjs`, `onboarding.test.mjs` and cross-module `go-live.test.mjs`.
 - `npm run test:browser -- hub/tests`: `hub.spec.ts` with `mock-household.ts`.
 - Expiry retains queued changes for the same account; explicit sign-out clears them after confirmation. Clear module caches and queues when membership changes.
 
@@ -27,4 +27,4 @@ applyTo: "hub/**,shared/**"
 - The founding household is Our home; all previously approved users start as owners. Owners can rename, invite and promote; a populated household must keep an owner.
 - Everyone can set a preferred name. Admin can see Google emails for membership management, not private module data.
 - Admin actions are audited and limited to housekeeping and shared recipe recovery; full diagnostics are only in the 2FA-protected Supabase dashboard.
-- Keep new household onboarding behind `multi_household_enabled` until all modules pass isolation.
+- `031` turns on household onboarding; `multi_household_enabled` remains the safety switch for invites.
