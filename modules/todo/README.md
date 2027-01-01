@@ -37,7 +37,7 @@ These migrations apply automatically, in order, when they're merged to `main` (s
 2. [005 — Fix moving and deleting household tasks](../../supabase/migrations/005_todo_bump_where.sql)
 3. [006 — Task notes](../../supabase/migrations/006_todo_notes.sql)
 4. [017 — Offline additions and repeating tasks](../../supabase/migrations/017_todo_offline_and_repeat.sql)
-5. [Household isolation](../../supabase/migrations/024_todo_households.sql), after the households foundation.
+5. [Household isolation](../../supabase/migrations/025_todo_households.sql), after the households foundation.
 
 Names next to crossed-off tasks use each household member's preferred name, falling back to their Google profile.
 Saved lists and queued changes belong to the current account and household. When To Do confirms you joined a different household, it clears the old lists and does not send their queued changes to the new household.
