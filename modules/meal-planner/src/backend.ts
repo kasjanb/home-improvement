@@ -1,8 +1,8 @@
 import type { SupabaseClient } from '@home-improvement/shared/auth';
-import type { Recipe, RecipeDetails } from './model';
+import type { Recipe, RecipeDetails, Tag } from './model';
 
 const recipes = 'meal_planner_recipes';
-const fields = 'id,title,servings,ingredients,steps';
+const fields = 'id,title,servings,ingredients,steps,tags,oven_temperature';
 const pageSize = 500;
 
 export class MealError extends Error {
@@ -21,7 +21,7 @@ export async function loadRecipes(client: SupabaseClient): Promise<Recipe[]> {
     const { data, error } = await client.from(recipes).select(fields).order('id')
       .range(offset, offset + pageSize - 1).returns<Recipe[]>();
     if (error) throw new MealError(error.message, error.code);
-    rows.push(...data);
+    rows.push(...data.map(row => ({ ...row, tags: row.tags ?? [], oven_temperature: row.oven_temperature ?? null })));
     if (data.length < pageSize) break;
   }
 
@@ -44,10 +44,21 @@ interface Credit {
 
 const missingFunction = (code?: string) => code === 'PGRST202' || code === '42883';
 
+/** The shared tag list, without retired tags. Empty until the tags migration is applied. */
+export async function loadTags(client: SupabaseClient): Promise<Tag[]> {
+  const { data, error } = await client.from('meal_planner_tags').select('slug,name,tag_group,diet')
+    .is('retired_at', null).order('position').order('slug').returns<Tag[]>();
+  if (error?.code === 'PGRST205' || error?.code === '42P01') return [];
+  if (error) throw new MealError(error.message, error.code);
+  return data;
+}
+
 export async function saveRecipe(client: SupabaseClient, id: string | null, details: RecipeDetails): Promise<Recipe> {
   const table = client.from(recipes);
   const mutation = id === null ? table.insert(details) : table.update(details).eq('id', id);
   const { data, error } = await mutation.select(fields).maybeSingle<Recipe>();
+  if (error?.code === 'MP002') throw new MealError(error.message, 'vegetarian');
+  if (error?.code === 'MP003') throw new MealError(error.message, 'tag');
   if (error) throw new MealError(error.message, error.code);
   if (!data) throw new MealError('This recipe is no longer available.', 'missing');
   return data;

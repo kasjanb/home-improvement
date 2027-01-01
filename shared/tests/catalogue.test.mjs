@@ -24,6 +24,7 @@ const RPC_ONLY_TABLES = {
 // Shared tables that clients read directly, each with its reviewed rule.
 const SHARED_TABLES = {
   meal_planner_recipes: 'Recipes are shared by every household; only the adding household edits or soft-deletes them (meal-planner tests)',
+  meal_planner_tags: 'Fixed recipe tag list with no household data; members read it, only platform RPCs change it (meal-planner tests)',
 };
 
 // Security definer functions reviewed for household scoping, with the reason each is safe.
@@ -65,6 +66,7 @@ const REVIEWED_DEFINER = {
   todo_snapshot: 'Tasks, history and people are limited to the caller’s household',
   meal_planner_delete_recipe: 'Soft-deletes only a recipe the caller’s household added',
   meal_planner_recipe_credits: 'Shared recipes with their adding household’s name only',
+  meal_planner_card_context: 'Only the caller’s household member count, clamped to 2–4, and the shared tag list',
   live_user_id: 'Not granted to clients; returns only the caller’s own ID',
   profile_set_preferred_name: 'Changes only the caller’s own preferred name',
   invite_preview: 'Returns only an invite’s kind and household name, for a valid code; rate limited',
@@ -85,6 +87,7 @@ const REVIEWED_DEFINER = {
 const PLATFORM_RPCS = new Set([
   'platform_is_admin', 'platform_require_admin',
   'platform_recipes', 'platform_update_recipe', 'platform_delete_recipe', 'platform_restore_recipe', 'platform_purge_recipes',
+  'platform_recipe_tags', 'platform_add_recipe_tag', 'platform_rename_recipe_tag', 'platform_set_recipe_tag_retired',
   'household_context', 'platform_create_owner_invite', 'platform_list_invites', 'platform_revoke_invite', 'platform_households',
   'platform_set_household_disabled', 'platform_set_household_scans', 'platform_remove_member', 'platform_get_settings',
   'platform_update_settings', 'platform_audit_log',

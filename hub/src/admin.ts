@@ -6,6 +6,7 @@ const pages = [
   ['households', 'Households', 'Manage households, membership and scanning.'],
   ['owner-invites', 'Owner invites', 'Give someone a one-use link to start their household.'],
   ['deleted-recipes', 'Deleted recipes', 'Restore shared recipes or purge those past 90 days.'],
+  ['recipe-tags', 'Recipe tags', 'Add, rename or retire the shared recipe tags.'],
   ['settings', 'Platform settings', 'Manage the rollout, scan caps and dictionary threshold.'],
   ['audit-log', 'Audit log', 'Review household and platform changes.'],
 ] as const;
@@ -19,6 +20,12 @@ type OwnerInvite = Invite & {
   note: string | null; household: Household | null; used_by: Person | null; used_at: string | null; revoked_at: string | null;
 };
 type Recipe = { id: string; title: string; household_name: string; deleted_at: string | null; purgeable: boolean };
+type RecipeTag = { slug: string; name: string; tag_group: string; diet: string | null; retired_at: string | null; recipes: number };
+// English labels for the fixed tag groups and diets; tags are stored by slug, so these can be translated later.
+const tagGroups = [['dish', 'Dish type'], ['protein', 'Main protein'], ['seafood', 'Seafood'], ['method', 'Cooking method']] as const;
+const diets = [['', 'None'], ['meat', 'Meat'], ['fish', 'Fish or seafood'], ['vegetarian', 'Vegetarian']] as const;
+const options = (list: readonly (readonly [string, string])[]) => list.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
+
 type Settings = {
   multi_household_enabled: boolean; daily_receipt_scan_cap: number; daily_card_scan_cap: number; dictionary_min_households: number;
 };
@@ -143,6 +150,46 @@ export function renderAdmin(root: HTMLElement, db: SupabaseClient, context: Hous
     });
   }
 
+  async function loadTags() {
+    const tags = await rpc<RecipeTag[]>(db, 'platform_recipe_tags');
+    draw(`<p>Every household picks from this list. A recipe can’t be Vegetarian together with a Meat or Fish tag.
+      Retired tags disappear from pickers, filters and card suggestions.</p>
+      ${tagGroups.map(([group, label]) => `<h3>${label}</h3><ul class="household-list" aria-label="${label}">${tags.filter(tag => tag.tag_group === group).map(tag => `<li>
+        <strong>${esc(tag.name)}</strong>
+        <small>${tag.diet ? `${esc(diets.find(([value]) => value === tag.diet)?.[1] ?? tag.diet)} · ` : ''}${tag.recipes} ${tag.recipes === 1 ? 'recipe' : 'recipes'}${tag.retired_at ? ' · Retired' : ''}</small>
+        <div class="gate-actions">
+          ${action('Rename', `data-rename="${esc(tag.slug)}" aria-label="Rename ${esc(tag.name)}"`)}
+          ${action(tag.retired_at ? 'Restore' : 'Retire', `data-retire="${esc(tag.slug)}" aria-label="${tag.retired_at ? 'Restore' : 'Retire'} ${esc(tag.name)}"`)}
+        </div>
+      </li>`).join('') || '<li>No tags.</li>'}</ul>`).join('')}
+      <h3>Add a tag</h3>
+      <form id="recipe-tag" class="household-form">
+        ${field('Tag name', 'name', '', 'maxlength="40" required')}
+        <label>Group<select name="group">${options(tagGroups)}</select></label>
+        <label>Diet<select name="diet">${options(diets)}</select></label>
+        ${submit('Add tag')}
+      </form>`);
+    ui.form('recipe-tag', async data => {
+      await rpc(db, 'platform_add_recipe_tag', { p_name: data.get('name'), p_group: data.get('group'), p_diet: data.get('diet') || null });
+      await loadTags();
+      ui.announce('Tag added.');
+    });
+    ui.clicks('[data-rename]', async button => {
+      const tag = tags.find(entry => entry.slug === button.dataset.rename)!;
+      const name = prompt(`Rename ${tag.name} to:`, tag.name)?.trim();
+      if (!name || name === tag.name) return;
+      await rpc(db, 'platform_rename_recipe_tag', { p_slug: tag.slug, p_name: name });
+      await loadTags();
+      ui.announce('Tag renamed.');
+    });
+    ui.clicks('[data-retire]', async button => {
+      const tag = tags.find(entry => entry.slug === button.dataset.retire)!;
+      await rpc(db, 'platform_set_recipe_tag_retired', { p_slug: tag.slug, p_retired: !tag.retired_at });
+      await loadTags();
+      ui.announce(tag.retired_at ? 'Tag restored.' : 'Tag retired.');
+    });
+  }
+
   function drawSettings(settings: Settings) {
     draw(`<p>Turning on multiple households allows invite links to be used and new households to be created.</p>
       <form id="platform-settings" class="household-form">
@@ -195,6 +242,7 @@ export function renderAdmin(root: HTMLElement, db: SupabaseClient, context: Hous
     households: loadHouseholds,
     'owner-invites': loadOwnerInvites,
     'deleted-recipes': loadRecipes,
+    'recipe-tags': loadTags,
     settings: async () => drawSettings(await rpc<Settings>(db, 'platform_get_settings')),
     'audit-log': () => loadAudit(),
   }[page[0]];

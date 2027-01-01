@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext } from '@playwright/test';
 import { join } from 'node:path';
 import type { Category, Item } from '../../shopping-list-pal/src/model';
-import type { Recipe } from '../src/model';
+import type { Recipe, Tag } from '../src/model';
 
 const user = '00000000-0000-4000-8000-000000000001';
 const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
@@ -13,7 +13,19 @@ const sample: Recipe = {
     { name: 'Potatoes', quantity: '500 g', variant: 'baby' },
   ],
   steps: ['Heat the oven to 220°C.', 'Slice the lemon and toss the potatoes with oil.', 'Roast the potatoes and chicken until cooked through.'],
+  tags: ['chicken', 'meat', 'oven'], oven_temperature: 220,
 };
+const tagList: Tag[] = [
+  { slug: 'meat', name: 'Meat', tag_group: 'dish', diet: 'meat' },
+  { slug: 'vegetarian', name: 'Vegetarian', tag_group: 'dish', diet: 'vegetarian' },
+  { slug: 'fish', name: 'Fish', tag_group: 'dish', diet: 'fish' },
+  { slug: 'pasta', name: 'Pasta', tag_group: 'dish', diet: null },
+  { slug: 'soup', name: 'Soup', tag_group: 'dish', diet: null },
+  { slug: 'chicken', name: 'Chicken', tag_group: 'protein', diet: 'meat' },
+  { slug: 'salmon', name: 'Salmon', tag_group: 'protein', diet: 'fish' },
+  { slug: 'prawns', name: 'Prawns', tag_group: 'seafood', diet: 'fish' },
+  { slug: 'oven', name: 'Oven', tag_group: 'method', diet: null },
+];
 
 async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item[] = []) {
   const state = {
@@ -47,6 +59,7 @@ async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item
       return reply(state.scanReply.body, state.scanReply.status);
     }
     if (name === 'meal_planner_recipe_credits') return reply(state.credits);
+    if (name === 'meal_planner_tags') return reply(state.schemaReady ? tagList : { code: 'PGRST205', message: 'Table not found' }, state.schemaReady ? 200 : 404);
     if (name === 'meal_planner_delete_recipe') {
       const index = recipes.findIndex(recipe => recipe.id === request.postDataJSON().p_recipe);
       if (index < 0) return reply({ code: 'MP001', message: 'This recipe is no longer available' }, 400);
@@ -293,5 +306,91 @@ test('scans a card photo into an unsaved draft that is saved only after review',
   await editor.getByRole('button', { name: 'Save recipe' }).click();
   await expect(page.getByRole('heading', { name: 'Sticky Teriyaki Salmon' })).toBeVisible();
   expect(state.recipes.map(({ title, servings, ingredients }) => [title, servings, ingredients.length])).toEqual([['Sticky Teriyaki Salmon', 4, 2]]);
+  expect(state.recipes[0].tags).toEqual([]);
 });
 import { householdContext } from '../../../hub/tests/mock-household';
+
+test('suggested scan tags are confirmed on the check screen, with the oven temperature', async ({ context, page }) => {
+  const state = await stub(context);
+  state.scanReply = { status: 200, body: { scans_left: 17, recipe: {
+    title: 'Sticky Teriyaki Salmon', servings: 2, ingredients: [{ name: 'Salmon fillets', quantity: '2', variant: '' }],
+    steps: ['Preheat the oven to 220°C/200°C (fan)/gas 7', 'Roast the salmon for 10 min.'],
+    tags: ['fish', 'salmon', 'oven'], oven_temperature: 220,
+  } } };
+  await page.goto('./#/meal-planner');
+  await page.getByRole('button', { name: 'Scan a card' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Scan a recipe card' });
+  const card = await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 200;
+    canvas.height = 120;
+    canvas.getContext('2d')!.fillRect(0, 0, 50, 50);
+    return canvas.toDataURL('image/png').split(',')[1];
+  });
+  await page.locator('[data-meal="scan-file"]').setInputFiles({ name: 'card.png', mimeType: 'image/png', buffer: Buffer.from(card, 'base64') });
+  await dialog.getByRole('button', { name: 'Read card' }).click();
+  const editor = page.getByRole('dialog', { name: 'Check scanned recipe' });
+  await expect(editor.getByText('change the suggested tags')).toBeVisible();
+  const tags = editor.getByRole('region', { name: 'Tags' });
+  await expect(tags.getByRole('checkbox', { checked: true })).toHaveCount(3);
+  await expect(tags.getByLabel('Pre-heat temperature (°C, optional)')).toHaveValue('220');
+  // The user changes a suggestion; Vegetarian with a fish tag is refused before saving.
+  await tags.getByRole('checkbox', { name: 'Vegetarian' }).check();
+  await editor.getByRole('button', { name: 'Save recipe' }).click();
+  await expect(editor.getByRole('alert')).toHaveText('A vegetarian recipe can’t also have a meat or fish tag.');
+  await tags.getByRole('checkbox', { name: 'Vegetarian' }).uncheck();
+  await tags.getByRole('checkbox', { name: 'Fish' }).uncheck();
+  await editor.getByRole('button', { name: 'Save recipe' }).click();
+  await expect(page.getByRole('heading', { name: 'Sticky Teriyaki Salmon' })).toBeVisible();
+  expect(state.recipes.map(({ tags, oven_temperature }) => [tags, oven_temperature])).toEqual([[['salmon', 'oven'], 220]]);
+  await expect(page.getByText('Pre-heat the oven to 220 °C')).toBeVisible();
+});
+
+test('searches by partial name, ingredient or tag and filters by all selected tags', async ({ context, page }) => {
+  const recipes: Recipe[] = [
+    sample,
+    { id: 'soup', title: 'Roasted tomato soup', servings: 4, ingredients: [{ name: 'Tomatoes', quantity: '6', variant: '' }],
+      steps: ['Roast and blend.'], tags: ['soup', 'vegetarian', 'oven'], oven_temperature: null },
+    { id: 'prawn', title: 'Garlic prawn linguine', servings: 2, ingredients: [{ name: 'King prawns', quantity: '150g', variant: '' }],
+      steps: ['Cook the pasta.'], tags: ['pasta', 'fish', 'prawns'], oven_temperature: null },
+    { id: 'bake', title: 'Chicken pasta bake', servings: 2, ingredients: [{ name: 'Penne', quantity: '200g', variant: '' }],
+      steps: ['Bake.'], tags: ['pasta', 'chicken', 'meat', 'oven'], oven_temperature: 200 },
+  ];
+  await stub(context, recipes);
+  await page.goto('./#/meal-planner');
+  const library = page.getByRole('region', { name: 'Recipe library' }).or(page.locator('[data-meal="library"]'));
+  const titles = library.locator('.meal-recipe strong');
+  await expect(titles).toHaveText(['Chicken pasta bake', 'Garlic prawn linguine', 'Lemon chicken traybake', 'Roasted tomato soup']);
+  await expect(library.locator('.meal-oven')).toHaveCount(3);
+  const search = page.getByRole('searchbox', { name: 'Search recipes' });
+  await search.fill('LINGU');
+  await expect(titles).toHaveText(['Garlic prawn linguine']);
+  await search.fill('tomato');
+  await expect(titles).toHaveText(['Roasted tomato soup']);
+  await search.fill('potato');
+  await expect(titles).toHaveText(['Lemon chicken traybake']);
+  await search.fill('prawn');
+  await expect(titles).toHaveText(['Garlic prawn linguine']);
+  await search.fill('vegetarian');
+  await expect(titles).toHaveText(['Roasted tomato soup']);
+  await search.fill('');
+  await page.getByText('Filter by tag').click();
+  await page.getByRole('button', { name: 'Pasta', exact: true }).click();
+  await expect(titles).toHaveText(['Chicken pasta bake', 'Garlic prawn linguine']);
+  await page.getByRole('button', { name: 'Oven', exact: true }).click();
+  await expect(titles).toHaveText(['Chicken pasta bake']);
+  await expect(page.getByText('1 of 4 recipes')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Pasta', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  const dir = process.env.MEAL_SCREENSHOTS;
+  if (dir) await page.screenshot({ path: join(dir, 'meal-planner-search-tags-phone.png'), fullPage: true, animations: 'disabled' });
+  await search.fill('soup');
+  await expect(page.getByText('No recipes match.')).toBeVisible();
+  await page.getByRole('button', { name: 'Clear tag filters' }).click();
+  await expect(titles).toHaveText(['Roasted tomato soup']);
+
+  await search.fill('');
+  await page.getByRole('button', { name: 'Open Chicken pasta bake' }).click();
+  await expect(page.getByRole('list', { name: 'Tags' }).getByRole('listitem')).toHaveText(['Meat', 'Pasta', 'Chicken', 'Oven']);
+  await expect(page.getByText('Pre-heat the oven to 200 °C')).toBeVisible();
+});

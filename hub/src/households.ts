@@ -29,6 +29,8 @@ const errors: Record<string, string> = {
   HH019: 'This item is no longer available. Reload and try again.',
   HH020: 'Check the names or values you entered and try again.',
   MP001: 'This recipe is no longer available for that action.',
+  MP004: 'That tag already exists.',
+  '22023': 'Check the names or values you entered and try again.',
   '42501': 'You no longer have permission to do that.',
 };
 

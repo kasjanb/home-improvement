@@ -24,11 +24,53 @@
 .mod-meal-planner .meal-library { list-style: none; padding: 0; margin: 0 0 10px; }
 .mod-meal-planner .meal-recipe {
   width: 100%;
-  justify-content: space-between;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
   text-align: start;
   padding: 12px;
 }
-.mod-meal-planner .meal-recipe span { flex: none; font-weight: normal; color: var(--muted); }
+.mod-meal-planner .meal-recipe-heading { display: flex; justify-content: space-between; gap: 8px; }
+.mod-meal-planner .meal-recipe-heading > span { flex: none; font-weight: normal; color: var(--muted); }
+.mod-meal-planner .meal-tags { display: flex; flex-wrap: wrap; gap: 4px; list-style: none; padding: 0; margin: 0; }
+.mod-meal-planner .meal-summary .meal-tags { margin-top: 8px; }
+.mod-meal-planner .meal-tag {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--ink);
+  font-size: .8rem;
+  font-weight: normal;
+}
+.mod-meal-planner .meal-oven { border-color: var(--action); font-weight: 700; }
+.mod-meal-planner .meal-oven::before { content: "♨ "; }
+.mod-meal-planner .meal-preheat {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-inline-start: 4px solid var(--action);
+  border-radius: 8px;
+  background: var(--soft);
+  font-weight: 700;
+}
+.mod-meal-planner .meal-search { display: grid; gap: 8px; margin-block-end: 6px; }
+.mod-meal-planner .meal-search label > input { display: block; width: 100%; margin-top: 3px; }
+.mod-meal-planner .meal-filters summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; font-weight: 700; }
+.mod-meal-planner .meal-tag-group { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0; }
+.mod-meal-planner .meal-tag-group legend { padding: 0; margin-bottom: 4px; font-size: .84rem; color: var(--muted); }
+.mod-meal-planner .meal-chip { min-height: 40px; padding: 6px 12px; border-radius: 999px; }
+.mod-meal-planner button.meal-chip[aria-pressed=true] { background: var(--primary-fill); color: var(--primary-ink); border-color: var(--primary-fill); }
+.mod-meal-planner label.meal-chip {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  border: 1px solid var(--line);
+  cursor: pointer;
+}
+.mod-meal-planner label.meal-chip input { width: 18px; min-height: 18px; margin: 0; accent-color: var(--action); }
+.mod-meal-planner label.meal-chip:has(input:checked) { border-color: var(--action); background: var(--soft); }
+.mod-meal-planner [data-meal=oven-field] > input { display: block; margin-top: 3px; max-width: 10rem; }
+.mod-meal-planner [data-meal=result-count] { margin: 0 0 6px; }
 .mod-meal-planner .meal-muted { color: var(--muted); font-size: .88rem; }
 .mod-meal-planner .meal-summary h2 { margin-top: 2px; }
 .mod-meal-planner .meal-choice {

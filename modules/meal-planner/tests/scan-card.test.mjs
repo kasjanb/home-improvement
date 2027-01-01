@@ -6,16 +6,24 @@ const env = { GEMINI_API_KEY: 'test-gemini-key', SUPABASE_URL: 'https://project.
 const jwt = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIwMDAwMDAwMC0wMDAwLTQwMDAtODAwMC0wMDAwMDAwMDAwMDEiLCJlbWFpbCI6ImNvb2tAZXhhbXBsZS5jb20ifQ.sig';
 const photo = { mime_type: 'image/jpeg', data: Buffer.from('synthetic recipe card').toString('base64') };
 
-function stub(answer, allowance = { status: 200, body: { left: 18, user: '00000000-0000-4000-8000-000000000001', day: '2026-12-31' } }) {
+const tags = [
+  { slug: 'meat', name: 'Meat', diet: 'meat' }, { slug: 'vegetarian', name: 'Vegetarian', diet: 'vegetarian' },
+  { slug: 'chicken', name: 'Chicken', diet: 'meat' }, { slug: 'oven', name: 'Oven', diet: null },
+];
+
+function stub(answer, allowance = { status: 200, body: { left: 18, user: '00000000-0000-4000-8000-000000000001', day: '2026-12-31' } },
+  context = { status: 200, body: { portions: 2, tags } }) {
   const calls = [];
   const fetcher = async (url, init) => {
     calls.push({ url: String(url), init });
     const reply = String(url).includes('/rest/v1/rpc/shopping_scan_reserve') ? allowance
+      : String(url).includes('/rest/v1/rpc/meal_planner_card_context') ? context
       : String(url).includes('/rest/v1/rpc/shopping_scan_refund') ? { status: 200, body: true }
       : { status: 200, body: { candidates: [{ content: { parts: [{ text: JSON.stringify(answer) }] } }] } };
     return new Response(JSON.stringify(reply.body), { status: reply.status });
   };
-  return { calls, fetcher };
+  const gemini = () => JSON.parse(calls.find(call => call.url.includes('generativelanguage')).init.body);
+  return { calls, fetcher, gemini };
 }
 
 const scan = body => new Request('https://project.supabase.co/functions/v1/scan-receipt', {
@@ -34,6 +42,8 @@ test('reads a recipe card with only the photos and card instructions sent to Gem
       { name: 'Garlic clove', quantity: 'x'.repeat(40), variant: 7 },
     ],
     steps: ['1. Heat the oven to 220°C.', 'Step 2 Roast for 25 min.', '   ', '2 onions go in the pan.'],
+    tags: ['chicken', 'oven', 'chicken', 'vegetarian', 'made-up'],
+    oven_temperature: 220.4,
     email: 'cook@example.com',
   });
   const response = await handleRequest(scan({ kind: 'recipe_card', images: [photo, photo] }), env, fetcher);
@@ -49,17 +59,24 @@ test('reads a recipe card with only the photos and card instructions sent to Gem
       { name: 'Garlic clove', quantity: 'x'.repeat(24), variant: '' },
     ],
     steps: ['Heat the oven to 220°C.', 'Roast for 25 min.', '2 onions go in the pan.'],
+    // Only listed tags, once each, and never Vegetarian next to a meat tag.
+    tags: ['chicken', 'oven'],
+    oven_temperature: 220,
   });
 
   assert.equal(calls[0].url, 'https://project.supabase.co/rest/v1/rpc/shopping_scan_reserve');
   assert.deepEqual(JSON.parse(calls[0].init.body), { p_kind: 'recipe_card' });
-  const sent = JSON.parse(calls[1].init.body);
+  assert.equal(calls[1].url, 'https://project.supabase.co/rest/v1/rpc/meal_planner_card_context');
+  assert.equal(calls[1].init.headers.authorization, `Bearer ${jwt}`);
+  const sent = JSON.parse(calls[2].init.body);
   assert.match(sent.contents[0].parts[0].text, /recipe card/);
   assert.deepEqual(sent.contents[0].parts.slice(1), [{ inline_data: photo }, { inline_data: photo }]);
   assert.ok(sent.generationConfig.responseJsonSchema.properties.steps);
+  assert.deepEqual(sent.generationConfig.responseJsonSchema.properties.tags.items.enum, ['meat', 'vegetarian', 'chicken', 'oven']);
+  assert.match(sent.contents[0].parts[0].text, /use only the x2 column/);
   assert.deepEqual(sent.generationConfig.thinkingConfig, { thinkingLevel: 'LOW' });
   for (const secret of [jwt, 'cook@example.com', '00000000-0000-4000-8000-000000000001', 'sb_publishable']) {
-    assert.equal(calls[1].init.body.includes(secret), false, `${secret} must not be sent to Gemini`);
+    assert.equal(calls[2].init.body.includes(secret), false, `${secret} must not be sent to Gemini`);
   }
 });
 
@@ -120,4 +137,22 @@ test('refunds a card scan when Gemini times out, but not when the card simply ha
   const empty = stub({ title: '', servings: null, ingredients: [], steps: [] });
   await handleRequest(scan({ kind: 'recipe_card', images: [photo] }), server, empty.fetcher);
   assert.equal(empty.calls.some(call => call.url.endsWith('shopping_scan_refund')), false);
+});
+
+test('asks for the household’s portions, kept between 2 and 4, and copes without the card context', async () => {
+  const answer = { title: 'Stew', servings: 4, ingredients: [{ name: 'Beef', quantity: '500g', variant: '' }], steps: ['Cook.'] };
+  for (const [portions, expected] of [[1, 2], [3, 3], [4, 4], [9, 4]]) {
+    const run = stub(answer, undefined, { status: 200, body: { portions, tags } });
+    await handleRequest(scan({ kind: 'recipe_card', images: [photo] }), env, run.fetcher);
+    const prompt = run.gemini().contents[0].parts[0].text;
+    assert.match(prompt, new RegExp(`amounts are for ${expected} people`));
+    assert.match(prompt, new RegExp(`use only the x${expected} column`));
+    assert.match(prompt, expected === 4 ? /Double for 4 people\]": double every printed amount/ : /Double for 4 people\]": use the amounts as printed/);
+  }
+
+  const missing = stub(answer, undefined, { status: 404, body: { code: 'PGRST202' } });
+  const response = await handleRequest(scan({ kind: 'recipe_card', images: [photo] }), env, missing.fetcher);
+  const { recipe } = await response.json();
+  assert.deepEqual([recipe.tags, recipe.oven_temperature], [[], null]);
+  assert.match(missing.gemini().contents[0].parts[0].text, /amounts are for 2 people[\s\S]*tags is always \[\]/);
 });

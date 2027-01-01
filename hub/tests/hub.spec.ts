@@ -301,7 +301,7 @@ test('platform admin opens the menu, restores a recipe and purges only eligible 
   await expect(page.getByRole('heading', { name: 'Admin menu' })).toBeVisible();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(page.locator('#hub-households').getByRole('link')).toHaveText([
-    /Households/, /Owner invites/, /Deleted recipes/, /Platform settings/, /Audit log/,
+    /Households/, /Owner invites/, /Deleted recipes/, /Recipe tags/, /Platform settings/, /Audit log/,
   ]);
   await householdPhoto(page, 'admin-menu-phone.png');
   await page.getByRole('link', { name: /Deleted recipes/ }).click();
@@ -312,6 +312,63 @@ test('platform admin opens the menu, restores a recipe and purges only eligible 
   await recipes.getByRole('button', { name: 'Purge eligible recipes' }).click();
   await expect(recipes.getByRole('status')).toHaveText('1 recipe permanently purged.');
   await expect(recipes.getByRole('button', { name: 'Purge eligible recipes' })).toBeDisabled();
+});
+
+test('platform admin adds, renames and retires recipe tags by group', async ({ context, page }) => {
+  await backend(context, false);
+  await seed(context, { 'home-hub-auth': session(alice) });
+  const tags = [
+    { slug: 'meat', name: 'Meat', tag_group: 'dish', diet: 'meat', retired_at: null, recipes: 4 },
+    { slug: 'vegetarian', name: 'Vegetarian', tag_group: 'dish', diet: 'vegetarian', retired_at: null, recipes: 2 },
+    { slug: 'chicken', name: 'Chicken', tag_group: 'protein', diet: 'meat', retired_at: null, recipes: 3 },
+    { slug: 'prawns', name: 'Prawns', tag_group: 'seafood', diet: 'fish', retired_at: null, recipes: 1 },
+    { slug: 'oven', name: 'Oven', tag_group: 'method', diet: null, retired_at: null, recipes: 5 },
+  ];
+  const sent: unknown[] = [];
+  await context.route('https://hub-test.invalid/rest/v1/rpc/*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const rpc = route.request().url().split('/').at(-1)!;
+    const reply = (json: unknown) => route.fulfill({ json, headers });
+    if (rpc === 'household_context') return reply(householdContext(alice, false, { platformAdmin: true }));
+    if (rpc === 'platform_recipe_tags') return reply(tags);
+    const body = route.request().postDataJSON();
+    if (rpc === 'platform_add_recipe_tag') {
+      sent.push([rpc, body]);
+      tags.splice(3, 0, { slug: 'lamb', name: body.p_name, tag_group: body.p_group, diet: body.p_diet, retired_at: null, recipes: 0 });
+      return reply('lamb');
+    }
+    if (rpc === 'platform_rename_recipe_tag') {
+      sent.push([rpc, body]);
+      tags.find(tag => tag.slug === body.p_slug)!.name = body.p_name;
+      return reply(null);
+    }
+    if (rpc === 'platform_set_recipe_tag_retired') {
+      sent.push([rpc, body]);
+      tags.find(tag => tag.slug === body.p_slug)!.retired_at = body.p_retired ? createdAt : null;
+      return reply(null);
+    }
+    return route.fallback();
+  });
+  page.on('dialog', dialog => dialog.accept('Roast'));
+  await page.goto('./#/admin/recipe-tags');
+  const screen = page.locator('#hub-households');
+  await expect(screen.getByRole('list', { name: 'Main protein' }).getByRole('listitem')).toHaveText([/Chicken\s*Meat · 3 recipes/]);
+  await screen.getByRole('textbox', { name: 'Tag name' }).fill('Lamb');
+  await screen.getByRole('combobox', { name: 'Group' }).selectOption('protein');
+  await screen.getByRole('combobox', { name: 'Diet' }).selectOption('meat');
+  await screen.getByRole('button', { name: 'Add tag' }).click();
+  await expect(screen.getByRole('status')).toHaveText('Tag added.');
+  await screen.getByRole('button', { name: 'Rename Oven' }).click();
+  await expect(screen.getByRole('status')).toHaveText('Tag renamed.');
+  await screen.getByRole('button', { name: 'Retire Prawns' }).click();
+  await expect(screen.getByRole('list', { name: 'Seafood' })).toContainText('Retired');
+  await expect(screen.getByRole('list', { name: 'Cooking method' })).toContainText('Roast');
+  expect(sent).toEqual([
+    ['platform_add_recipe_tag', { p_name: 'Lamb', p_group: 'protein', p_diet: 'meat' }],
+    ['platform_rename_recipe_tag', { p_slug: 'oven', p_name: 'Roast' }],
+    ['platform_set_recipe_tag_retired', { p_slug: 'prawns', p_retired: true }],
+  ]);
+  await householdPhoto(page, 'admin-recipe-tags-phone.png');
 });
 
 test('household owners cannot see or deep-link into Admin without platform privileges', async ({ context, page }) => {

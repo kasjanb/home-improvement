@@ -7,6 +7,8 @@
 - Delete a recipe, then check it's gone for everyone and that the platform admin can still restore it.
 - Tick a few ingredients and check the active shopping list for quantities, variants, suggested aisles and skipped duplicates.
 - Check dark mode, the quick-switch menu, offline messaging and delete confirmation.
+- Scan a Gousto card with an oven step: check the suggested tags, the pre-heat temperature and that amounts match the household's member count (2–4).
+- Search for "tomato", part of a title and a tag; filter by two tags and check only recipes with both show.
 - Card scans have their own 50-a-day allowance, separate from the 20 receipt scans. A read that times out or fails on Gemini's side is given back; a card with no recipe found, or a photo Gemini rejects, still counts so bad uploads can't make unlimited calls.
 
 ## Card scanning: checked with real Gousto cards
@@ -21,6 +23,5 @@ Rechecked after the fixes: the newer-layout card read first time, without baking
 
 ## Ideas and deferred features
 
-- Let scanning choose the 2- or 4-person amounts when a card prints both.
 - Highlight ingredients or steps Gemini was unsure about, instead of a single check-everything note.
 - Consider a weekly calendar, ingredient scaling and private saved photos only if needed.

@@ -14,6 +14,9 @@ interface ScannedCard {
   servings: number | null;
   ingredients: RecipeDetails['ingredients'];
   steps: string[];
+  /** Suggested tags, for the member to confirm; missing from an older deployed function. */
+  tags?: string[];
+  oven_temperature?: number | null;
 }
 
 /** Sends only the prepared photos to the shared scan function, which reads them with Gemini. */
@@ -117,7 +120,10 @@ export function cardScanner(dialog: HTMLDialogElement, picker: HTMLInputElement,
       const card = await scanCard(hooks.client, images);
       if (token !== run || !dialog.open) return;
       dialog.close();
-      hooks.scanned({ title: card.title, servings: card.servings ?? 2, ingredients: card.ingredients, steps: card.steps });
+      hooks.scanned({
+        title: card.title, servings: card.servings ?? 2, ingredients: card.ingredients, steps: card.steps,
+        tags: card.tags ?? [], oven_temperature: card.oven_temperature ?? null,
+      });
     } catch (error) {
       if (token !== run || !dialog.open) return;
       console.error('Scanning a recipe card failed', error instanceof CardScanError ? error.code : 'photo');

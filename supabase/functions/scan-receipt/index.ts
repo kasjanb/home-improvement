@@ -56,7 +56,19 @@ export interface RecipeCard {
   servings: number | null;
   ingredients: { name: string; quantity: string; variant: string }[];
   steps: string[];
+  /** Suggested tag slugs from the shared tag list, for the member to confirm. */
+  tags: string[];
+  /** The card's pre-heat temperature in °C. */
+  oven_temperature: number | null;
 }
+
+/** From meal_planner_card_context(): the household's member count (2 to 4) and the tags Gemini may suggest. */
+export interface CardContext {
+  portions: number;
+  tags: { slug: string; name: string; diet: string | null }[];
+}
+
+const DEFAULT_CARD_CONTEXT: CardContext = { portions: 2, tags: [] };
 
 export const DEFAULT_MODEL = 'gemini-3.8-flash';
 export const MAX_IMAGES = 3;
@@ -94,34 +106,49 @@ Rules:
   transaction date and time line, never offer, voucher, coupon or points expiry dates.
 - Set uncertain to true for any item whose label, quantity or amount you can't read confidently. Never guess a missing line.`;
 
-const CARD_PROMPT = `You read photos of one printed recipe card (usually a Gousto card) and return the recipe as JSON.
+/** The card instructions: amounts for the household's member count and tags only from the shared list. */
+export function cardPrompt({ portions, tags }: CardContext = DEFAULT_CARD_CONTEXT) {
+  const older = portions === 4
+    ? 'double every printed amount (e.g. "120g" becomes "240g", "1" becomes "2") and servings is 4'
+    : 'use the amounts as printed and servings is 2';
+  const tagRules = tags.length ? `
+- tags: suggest tags that clearly fit, using only the value before the colon from this list:
+${tags.map(tag => `  ${tag.slug}: ${tag.name}`).join('\n')}
+  Suggest oven when a step uses the oven (e.g. preheat or bake). Suggest a meat, fish or seafood tag when it's a main
+  ingredient, with the matching dish type. Suggest vegetarian only when there is no meat or fish. Use [] if unsure.` : `
+- tags is always [].`;
+  return `You read photos of one printed recipe card (usually a Gousto card) and return the recipe as JSON.
 The photos usually show both sides of the card: one side has the title and ingredients, the other the numbered cooking steps.
 Photos may be sideways or upside down. Combine all photos and list everything once.
 Rules:
 - title is the recipe name as printed, in full, without times, codes or taglines.
-- servings is the number of people the ingredient amounts are for:
-  - Older cards say "Ingredients for 2 [Double for 4 people]": servings is 2 and use the amounts as printed.
-  - Newer cards have a table with columns such as x2, x3 and x4: servings is 2 and use only the x2 column.
-  - Otherwise use the smallest portion size printed, or null if none is printed.
+- The amounts are for ${portions} people. servings is the number of people the ingredient amounts you return are for:
+  - Newer cards have a table with columns such as x2, x3 and x4: use only the x${portions} column, and servings is ${portions}.
+  - Older cards say "Ingredients for 2 [Double for 4 people]": ${older}.
+  - Otherwise use the amounts for ${portions} people if printed, else the smallest portion size printed, with servings
+    set to match, or null if none is printed.
 - ingredients: every ingredient in printed order. Then add each item from the "You need" line (e.g. salt, pepper,
   olive oil, flour) as its own ingredient with an empty quantity, ignoring "(or dietary alternatives)".
   Equipment is not an ingredient: on newer cards everything after the "|" on the "You need" line (e.g. baking paper,
   oven-proof dish) is equipment, and older cards list it under "Special equipment". Leave equipment out.
-  - quantity is the printed amount with its unit, moved out of the name, e.g. "2", "120g", "15ml", "1tsp",
+  - quantity is the amount with its unit, moved out of the name, e.g. "2", "120g", "15ml", "1tsp",
     "2 x 150g", "0.5tbsp & 1tbsp"; or "" if none.
   - name is the ingredient without the amount and without allergen codes such as A1, A7 or "A10, A12",
     e.g. "British rump pavé steaks", "Dijon mustard".
   - variant is "" unless the card prints a separate description that isn't part of the product name.
 - steps: one string per numbered step, in order. Keep each printed line or sentence of that step on its own line,
   separated by a newline. Keep the wording exactly, including bracketed plurals such as "carrot[s]".
-  Leave out the step numbers and the "Instructions for 2 [for 4]" heading.
+  Leave out the step numbers and the "Instructions for 2 [for 4]" heading.${tagRules}
+- oven_temperature is the oven temperature in °C from the step that preheats the oven, as a whole number, using the
+  first (non-fan) temperature, e.g. 220 for "220°C/200°C (fan)/gas 7"; or null if no oven temperature is printed.
 - Leave out nutrition tables, allergen lists, special equipment, QR code and Spotify text, "Remember to wash" notes,
   cooking times, recipe codes, "Printed sustainably" and photo captions.
 - Copy text exactly as printed. Never invent an ingredient, amount or step you can't read; leave it out.`;
+}
 
 // Lengths are enforced by cleanRecipeCard rather than the schema.
 const cardText = (description: string) => ({ type: 'string', description });
-export const CARD_SCHEMA = {
+export const cardSchema = ({ tags }: CardContext = DEFAULT_CARD_CONTEXT) => ({
   type: 'object',
   properties: {
     title: cardText('Recipe name'),
@@ -139,9 +166,11 @@ export const CARD_SCHEMA = {
       },
     },
     steps: { type: 'array', items: cardText('One cooking step') },
+    tags: { type: 'array', items: tags.length ? { type: 'string', enum: tags.map(tag => tag.slug) } : cardText('Tag') },
+    oven_temperature: { type: ['integer', 'null'], minimum: 50, maximum: 300, description: 'Oven temperature in °C' },
   },
-  required: ['title', 'servings', 'ingredients', 'steps'],
-};
+  required: ['title', 'servings', 'ingredients', 'steps', 'tags', 'oven_temperature'],
+});
 
 const money = { type: 'integer', minimum: 0, maximum: 10_000_000 };
 export const RECEIPT_SCHEMA = {
@@ -241,7 +270,7 @@ export function cleanReceipt(raw: unknown): Receipt {
 }
 
 /** Keeps only well-formed recipe fields, within the Meal Planner database limits. */
-export function cleanRecipeCard(raw: unknown): RecipeCard {
+export function cleanRecipeCard(raw: unknown, context: CardContext = DEFAULT_CARD_CONTEXT): RecipeCard {
   const data = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const list = (value: unknown) => (Array.isArray(value) ? value : []).slice(0, 100);
   const servings = typeof data.servings === 'number' ? Math.round(data.servings) : NaN;
@@ -255,11 +284,18 @@ export function cleanRecipeCard(raw: unknown): RecipeCard {
   const steps = list(data.steps).map(step => (typeof step === 'string' ? step : '').split(/\r?\n/)
     .map(line => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')
     .replace(/^(?:step\s*\d+|\d+[.):])\s*/i, '').slice(0, 4000).trim()).filter(Boolean);
+  const known = new Map(context.tags.map(tag => [tag.slug, tag.diet]));
+  let tags = [...new Set(list(data.tags).filter((tag): tag is string => typeof tag === 'string' && known.has(tag)))];
+  // Matches the database rule: never Vegetarian together with a meat or fish tag.
+  if (tags.some(tag => known.get(tag) === 'meat' || known.get(tag) === 'fish')) tags = tags.filter(tag => known.get(tag) !== 'vegetarian');
+  const oven = typeof data.oven_temperature === 'number' ? Math.round(data.oven_temperature) : NaN;
   return {
     title: text(data.title, 120),
     servings: servings >= 1 && servings <= 999 ? servings : null,
     ingredients,
     steps,
+    tags,
+    oven_temperature: oven >= 50 && oven <= 300 ? oven : null,
   };
 }
 
@@ -357,6 +393,30 @@ async function useAllowance(request: Request, env: Env, fetcher: Fetch, kind: Sc
   throw new Failure(502, 'backend_error', 'Couldn’t check your scan allowance. Try again.');
 }
 
+/** Reads the household's portions and the tag list with the caller's session. Falls back to 2 people and no tags. */
+async function readCardContext(request: Request, env: Env, fetcher: Fetch): Promise<CardContext> {
+  const key = request.headers.get('apikey') || env.SUPABASE_ANON_KEY || publishableKey(env);
+  try {
+    const response = await fetcher(`${env.SUPABASE_URL!.replace(/\/$/, '')}/rest/v1/rpc/meal_planner_card_context`, {
+      method: 'POST',
+      headers: { authorization: request.headers.get('authorization')!, apikey: key!, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    if (!response.ok) return DEFAULT_CARD_CONTEXT;
+    const data = await response.json() as { portions?: unknown; tags?: unknown } | null;
+    const portions = typeof data?.portions === 'number' && Number.isInteger(data.portions)
+      ? Math.min(4, Math.max(2, data.portions)) : 2;
+    const tags = (Array.isArray(data?.tags) ? data.tags : []).slice(0, 100).flatMap(entry => {
+      const tag = (entry && typeof entry === 'object' ? entry : {}) as Record<string, unknown>;
+      return typeof tag.slug === 'string' && /^[a-z][a-z0-9-]{0,39}$/.test(tag.slug) && typeof tag.name === 'string'
+        ? [{ slug: tag.slug, name: text(tag.name, 40), diet: typeof tag.diet === 'string' ? tag.diet : null }] : [];
+    });
+    return { portions, tags };
+  } catch {
+    return DEFAULT_CARD_CONTEXT;
+  }
+}
+
 /** Gives back a scan Gemini couldn't read, using the server-only key, so the member can't refund scans themselves. */
 async function refundScan(env: Env, fetcher: Fetch, reservation: Reservation) {
   const key = namedKey(env.SUPABASE_SECRET_KEYS) || env.SUPABASE_SERVICE_ROLE_KEY;
@@ -376,7 +436,8 @@ async function refundScan(env: Env, fetcher: Fetch, reservation: Reservation) {
   }
 }
 
-async function askGemini(images: { mime_type: string; data: string }[], env: Env, fetcher: Fetch, kind: ScanKind = 'receipt') {
+async function askGemini(images: { mime_type: string; data: string }[], env: Env, fetcher: Fetch, kind: ScanKind = 'receipt',
+  context: CardContext = DEFAULT_CARD_CONTEXT) {
   const card = kind === 'recipe_card';
   const what = card ? 'card' : 'receipt';
   const retry = card ? 'Try again, or type the recipe.' : 'Try again, or type the total.';
@@ -387,9 +448,9 @@ async function askGemini(images: { mime_type: string; data: string }[], env: Env
   // Other models may not accept this setting, so it applies only to the default.
   const thinking = model === DEFAULT_MODEL ? { thinkingConfig: { thinkingLevel: 'LOW' } } : {};
   const request = JSON.stringify({
-    contents: [{ role: 'user', parts: [{ text: card ? CARD_PROMPT : PROMPT }, ...images.map(image => ({ inline_data: image }))] }],
+    contents: [{ role: 'user', parts: [{ text: card ? cardPrompt(context) : PROMPT }, ...images.map(image => ({ inline_data: image }))] }],
     generationConfig: {
-      temperature: 0, responseMimeType: 'application/json', responseJsonSchema: card ? CARD_SCHEMA : RECEIPT_SCHEMA, ...thinking,
+      temperature: 0, responseMimeType: 'application/json', responseJsonSchema: card ? cardSchema(context) : RECEIPT_SCHEMA, ...thinking,
     },
   });
   let parsed: unknown;
@@ -433,7 +494,7 @@ async function askGemini(images: { mime_type: string; data: string }[], env: Env
     }
   }
   if (!card) return cleanReceipt(parsed);
-  const recipe = cleanRecipeCard(parsed);
+  const recipe = cleanRecipeCard(parsed, context);
   if (!recipe.title && !recipe.ingredients.length && !recipe.steps.length) {
     throw new Failure(422, 'nothing_found', 'No recipe was found in the photos. Try a clearer photo of the card.');
   }
@@ -468,7 +529,8 @@ export async function handleRequest(request: Request, env: Env, fetcher: Fetch =
     const reservation = await useAllowance(request, env, fetcher, kind);
     let result: Receipt | RecipeCard;
     try {
-      result = await askGemini(images, env, fetcher, kind);
+      const context = kind === 'recipe_card' ? await readCardContext(request, env, fetcher) : undefined;
+      result = await askGemini(images, env, fetcher, kind, context);
     } catch (error) {
       if (error instanceof Failure && error.refund) await refundScan(env, fetcher, reservation);
       throw error;

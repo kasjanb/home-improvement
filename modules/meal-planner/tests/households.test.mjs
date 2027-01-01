@@ -153,3 +153,89 @@ test('the platform admin edits and deletes any recipe, and purges only those del
     await h.close();
   }
 });
+
+test('recipe tags: a fixed list, the recipe edit rule, no Vegetarian with meat or fish, admin-only changes', async () => {
+  const h = await createHouseholds();
+  try {
+    const tagsOf = (user, id) => h.one(user, 'select tags, oven_temperature from public.meal_planner_recipes where id = $1', [id]);
+    const slugs = async user => (await h.sql(user, 'select slug from public.meal_planner_tags where retired_at is null order by tag_group, position'))
+      .map(row => row.slug);
+    assert.deepEqual(await slugs('b2'), ['meat', 'vegetarian', 'fish', 'pasta', 'burger', 'soup', 'oven',
+      'chicken', 'beef', 'pork', 'salmon', 'cod', 'prawns', 'mussels']);
+    assert.deepEqual(await slugs('outsider'), []);
+    for (const statement of ["insert into public.meal_planner_tags (slug, name, tag_group) values ('lamb', 'Lamb', 'protein')",
+      "update public.meal_planner_tags set name = 'Hacked' where slug = 'oven'", "delete from public.meal_planner_tags where slug = 'oven'"]) {
+      await assert.rejects(h.sql('a1', statement), { code: '42501' }, statement);
+    }
+
+    const { id } = await add(h, 'a1', 'Roast chicken');
+    await h.sql('a2', "update public.meal_planner_recipes set tags = array['oven', 'chicken', 'chicken'], oven_temperature = 200 where id = $1", [id]);
+    assert.deepEqual(await tagsOf('b1', id), { tags: ['chicken', 'oven'], oven_temperature: 200 });
+    // Another household can't change the tags; the platform admin can, and it's audited.
+    assert.deepEqual(await h.sql('b1', "update public.meal_planner_recipes set tags = '{}' where id = $1 returning id", [id]), []);
+    await assert.rejects(h.sql('a1', "update public.meal_planner_recipes set tags = array['vegetarian', 'chicken'] where id = $1", [id]), { code: 'MP002' });
+    await assert.rejects(h.sql('a1', "update public.meal_planner_recipes set tags = array['vegetarian', 'prawns'] where id = $1", [id]), { code: 'MP002' });
+    await assert.rejects(h.sql('a1', "update public.meal_planner_recipes set tags = array['made-up'] where id = $1", [id]), { code: 'MP003' });
+    await assert.rejects(h.sql('a1', "update public.meal_planner_recipes set oven_temperature = 900 where id = $1", [id]), { code: '23514' });
+    const { id: theirs } = await add(h, 'b1', 'Veg soup');
+    await h.sql('a1', 'select public.platform_update_recipe($1, $2::jsonb)', [theirs, JSON.stringify({ tags: ['soup', 'vegetarian'], oven_temperature: null })]);
+    assert.deepEqual(await tagsOf('b2', theirs), { tags: ['soup', 'vegetarian'], oven_temperature: null });
+    await assert.rejects(h.sql('a1', 'select public.platform_update_recipe($1, $2::jsonb)', [theirs, '{"tags":"soup"}']), { code: '22023' });
+    await assert.rejects(h.sql('a1', 'select public.platform_update_recipe($1, $2::jsonb)', [theirs, '{"tags":["fish","vegetarian"]}']), { code: 'MP002' });
+
+    // Only the platform admin manages the list, and every change is audited.
+    for (const user of ['a2', 'b1', 'outsider']) {
+      for (const call of ['platform_recipe_tags()', "platform_add_recipe_tag('Lamb', 'protein', 'meat')",
+        "platform_rename_recipe_tag('oven', 'Bake')", "platform_set_recipe_tag_retired('oven', true)"]) {
+        await assert.rejects(h.sql(user, `select * from public.${call}`), { code: '42501' }, `${user}: ${call}`);
+      }
+    }
+    assert.equal((await h.one('a1', "select public.platform_add_recipe_tag('  Lamb  shank ', 'protein', 'meat') as slug")).slug, 'lamb-shank');
+    await assert.rejects(h.sql('a1', "select public.platform_add_recipe_tag('lamb shank', 'protein', null)"), { code: 'MP004' });
+    await assert.rejects(h.sql('a1', "select public.platform_add_recipe_tag('Tofu', 'nonsense', null)"), { code: '22023' });
+    await h.sql('a1', "select public.platform_rename_recipe_tag('lamb-shank', 'Lamb')");
+    await h.sql('a1', "select public.platform_set_recipe_tag_retired('oven', true)");
+    const listed = await h.sql('a1', 'select slug, name, tag_group, diet, position, retired_at is not null as retired, recipes from public.platform_recipe_tags()');
+    assert.deepEqual(listed.find(tag => tag.slug === 'lamb-shank'), { slug: 'lamb-shank', name: 'Lamb', tag_group: 'protein', diet: 'meat', position: 6, retired: false, recipes: 0 });
+    assert.deepEqual(listed.find(tag => tag.slug === 'oven'), { slug: 'oven', name: 'Oven', tag_group: 'method', diet: null, position: 1, retired: true, recipes: 1 });
+    assert.equal(h.leaks(listed, [h.A, h.B, 'Our home', 'Other home']).length, 0);
+
+    // A retired tag stays on recipes that have it but can't be added again.
+    await h.sql('a1', "update public.meal_planner_recipes set title = 'Roast chicken thighs' where id = $1", [id]);
+    assert.deepEqual((await tagsOf('a1', id)).tags, ['chicken', 'oven']);
+    await assert.rejects(h.sql('b1', "update public.meal_planner_recipes set tags = array['oven'] where id = $1", [theirs]), { code: 'MP003' });
+    await h.sql('a1', "select public.platform_set_recipe_tag_retired('oven', false)");
+    await h.sql('b1', "update public.meal_planner_recipes set tags = array['oven'] where id = $1", [theirs]);
+
+    assert.deepEqual((await h.admin("select action from public.platform_audit_log where action like 'recipe%' order by id")).map(row => row.action),
+      ['recipe_updated', 'recipe_tag_added', 'recipe_tag_renamed', 'recipe_tag_retired', 'recipe_tag_restored']);
+  } finally {
+    await h.close();
+  }
+});
+
+test('the card reader gets the household’s member count, kept between 2 and 4, and the live tag list', async () => {
+  const h = await createHouseholds();
+  try {
+    const context = async user => (await h.one(user, 'select public.meal_planner_card_context() as c')).c;
+    const a = await context('a2');
+    assert.equal(a.portions, 2);
+    assert.deepEqual(a.tags.slice(0, 2), [{ slug: 'meat', name: 'Meat', diet: 'meat' }, { slug: 'vegetarian', name: 'Vegetarian', diet: 'vegetarian' }]);
+    await assert.rejects(h.sql('outsider', 'select public.meal_planner_card_context()'), { code: '42501' });
+
+    const join = async count => {
+      for (let i = 0; i < count; i++) {
+        const { id } = await h.one(null, "insert into auth.users (id, email) values (gen_random_uuid(), 'extra' || gen_random_uuid() || '@example.test') returning id");
+        await h.admin("insert into public.household_members (user_id, household_id, role) values ($1, $2, 'member')", [id, h.B]);
+      }
+    };
+    await join(1);
+    assert.equal((await context('b1')).portions, 3);
+    await join(3);
+    assert.equal((await context('b1')).portions, 4);
+    await h.sql('a1', "select public.platform_set_recipe_tag_retired('oven', true)");
+    assert.equal((await context('b1')).tags.some(tag => tag.slug === 'oven'), false);
+  } finally {
+    await h.close();
+  }
+});

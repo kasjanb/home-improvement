@@ -26,7 +26,7 @@ applyTo: "supabase/**"
 - Owners can promote members; at least one owner must remain. Every user can set a preferred name.
 - Recipes and the product-name dictionary are the only cross-household data. Stores stay private per household; new households start with no stores.
 - Dictionary: curated UK starter names in `028`; a household's own names are shown to others only once 3+ households use them.
-- Recipes: household or platform admin can edit/delete; deletes are soft, restorable from Admin, purged only by the admin's manual "older than 90 days" action. Credit shows the household name only.
+- Recipes: household or platform admin can edit/delete (including tags, `032`); deletes are soft, restorable from Admin, purged only by the admin's manual "older than 90 days" action. Credit shows the household name only.
 - No in-app god mode, superuser, impersonation or "view as household". `platform_is_admin()` appears only in reviewed platform and recipe-admin RPCs; Admin sees member emails but never household data, and every action is audited.
 - Fixes and diagnostics happen in the Supabase dashboard (2FA) only; record any manual data change as a `platform_audit_log` row with `action = 'manual'`.
 - 20 receipt and 50 card scans per person daily; default app caps are 200 receipts and 300 cards, and each household has an on/off switch.
