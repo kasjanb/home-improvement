@@ -8,7 +8,7 @@ Home Hub is one installable web app for everyday household chores, published at 
 | [To Do](modules/todo/README.md) | A household to-do list plus a private list each, with due dates and history | [To Do review](modules/todo/REVIEW.md) |
 | [Home Bills](modules/home-bills/README.md) | Shared bills and scheduled payments | [Home Bills review](modules/home-bills/REVIEW.md) |
 | [Contacts & Trades](modules/contacts-trades/README.md) | A household contact directory | [Contacts & Trades review](modules/contacts-trades/REVIEW.md) |
-| [Important Dates](modules/important-dates/README.md) | Birthdays, anniversaries and other dates | [Important Dates review](modules/important-dates/REVIEW.md) |
+| [Important Dates](modules/important-dates/README.md) | Birthdays, anniversaries, bank holidays and private gift notes | [Important Dates review](modules/important-dates/REVIEW.md) |
 | [Meal Planner](modules/meal-planner/README.md) | Shared recipes and ingredients for the shopping list | [Meal Planner review](modules/meal-planner/REVIEW.md) |
 
 Platform ideas are kept in [the Home Hub review list](hub/REVIEW.md).
@@ -37,7 +37,7 @@ See [the Shopping List Pal setup](modules/shopping-list-pal/README.md#set-up-the
 
 ### Households
 
-Sign in with Google from an invite link to join or create a household. Each person can belong to one household. **Settings** lets everyone set their preferred name or leave; owners can also rename the household, manage members and issue or revoke member invites. Copy or share a link when it appears; it can only be used once, expires after seven days, and cannot be retrieved again. Changing household membership clears cached module data and unsynced changes.
+Sign in with Google from an invite link to join or create a household. Each person can belong to one household. **Settings** lets everyone set their preferred name or leave; owners can also rename the household, choose its UK bank holiday region for Important Dates, manage members and issue or revoke member invites. Copy or share a link when it appears; it can only be used once, expires after seven days, and cannot be retrieved again. Changing household membership clears cached module data and unsynced changes.
 
 The **Admin** menu manages households, owner invites, scanning, platform settings, audit history and deleted shared recipes. It does not open another household's private data. While the multi-household switch is off, the admin can prepare owner invites, but nobody can redeem them or create or redeem member invites.
 

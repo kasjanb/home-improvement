@@ -1,7 +1,8 @@
 import type { ModuleSession, MountedModule } from '@home-improvement/shared/module';
-import { DatesError, loadDates, removeDate, saveDate } from './backend';
+import { upcomingBankHolidays } from './bank-holidays';
+import { DatesError, loadDates, removeDate, saveDate, saveNote, type DatesData } from './backend';
 import { kinds, validDate, type ImportantDate } from './model';
-import { renderDates, renderShell } from './view';
+import { indexNotes, renderDates, renderShell, type NotesIndex } from './view';
 import './style.css';
 
 export const pendingOffline = (_user: string) => 0;
@@ -29,12 +30,15 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   const form = el<HTMLFormElement>('form');
   const input = (name: string) => form.querySelector<HTMLInputElement>(`input[name="${name}"]`)!;
   const select = (name: string) => form.querySelector<HTMLSelectElement>(`select[name="${name}"]`)!;
+  const textarea = (name: string) => form.querySelector<HTMLTextAreaElement>(`textarea[name="${name}"]`)!;
   const editor = el<HTMLDialogElement>('editor');
   const confirmation = el<HTMLDialogElement>('confirm');
   let authenticated = session.authenticated;
   let mounted = true;
   let revision = 0;
   let entries: ImportantDate[] | null = null;
+  let loaded: DatesData | null = null;
+  let notes: NotesIndex = { mine: new Map(), shared: new Map() };
   let editing: ImportantDate | null = null;
   let busy = false;
   const online = () => authenticated && navigator.onLine;
@@ -56,6 +60,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
 
   function gate(text: string, retry = false) {
     entries = null;
+    loaded = null;
     editor.close();
     confirmation.close();
     message('notice', '');
@@ -79,8 +84,11 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     try {
       const data = await loadDates(session.client);
       if (!mounted || request !== revision) return;
-      entries = data;
-      renderDates(el('results'), data, new Date(), expandedMonths, rememberMonth);
+      const now = new Date();
+      loaded = data;
+      entries = data.dates;
+      notes = indexNotes(data.notes, session.user);
+      renderDates(el('results'), data.dates, notes, upcomingBankHolidays(data.region, now), now, expandedMonths, rememberMonth);
       el('gate').hidden = true;
       el('content').hidden = false;
     } catch (error) {
@@ -105,10 +113,36 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       select('month').value = String(entry.month);
       input('year').value = String(entry.original_year ?? '');
     }
+    const mine = entry ? notes.mine.get(entry.id) : undefined;
+    textarea('notes').value = mine?.notes ?? '';
+    textarea('gift_ideas').value = mine?.gift_ideas ?? '';
+    input('shared').checked = mine?.shared ?? false;
+    updateNoteHint();
+    const shared = entry ? notes.shared.get(entry.id) ?? [] : [];
+    el('shared-list').replaceChildren(...shared.map(note => {
+      const item = document.createElement('li');
+      const author = document.createElement('strong');
+      author.textContent = loaded?.names.get(note.author_id) ?? 'Former member';
+      item.append(author);
+      for (const [label, text] of [['Notes', note.notes], ['Gift ideas', note.gift_ideas]]) {
+        if (!text.trim()) continue;
+        const line = document.createElement('p');
+        line.textContent = `${label}: ${text}`;
+        item.append(line);
+      }
+      return item;
+    }));
+    el('shared-notes').hidden = !shared.length;
     button('ask-remove').hidden = entry === null;
     message('editor-title', entry ? 'Edit date' : 'Add date');
     message('edit-error', '');
     editor.showModal();
+  }
+
+  function updateNoteHint() {
+    message('note-hint', input('shared').checked
+      ? 'Everyone in your household can read these.'
+      : 'Only you can see these.');
   }
 
   function setBusy(value: boolean) {
@@ -153,18 +187,25 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     const year = input('year').value ? input('year').valueAsNumber : null;
     if (!label) return message('edit-error', 'Enter a person or label.');
     if (!kind || !validDate(month, day, year)) return message('edit-error', 'Enter a valid day for that month and year.');
+    const note = { notes: textarea('notes').value.trim(), gift_ideas: textarea('gift_ideas').value.trim(), shared: input('shared').checked };
+    const details = { label, kind, day, month, original_year: year };
     const id = editing?.id ?? null;
-    void mutate(editor, 'edit-error', () => saveDate(session.client, id, { label, kind, day, month, original_year: year }),
-      id ? 'Date updated.' : 'Date added.');
+    void mutate(editor, 'edit-error', async () => {
+      const saved = await saveDate(session.client, editing?.id ?? null, details);
+      // A retry after a failed note save updates this date rather than adding it again.
+      editing = { id: saved, ...details };
+      await saveNote(session.client, saved, session.user, note);
+    }, id ? 'Date updated.' : 'Date added.');
   });
 
+  input('shared').onchange = updateNoteHint;
   button('retry').onclick = () => void refresh();
   button('add').onclick = () => openEditor(null);
   button('edit-cancel').onclick = () => editor.close();
   button('ask-remove').onclick = () => {
     if (!editing) return;
     editor.close();
-    message('confirm-text', `Remove ${editing.label} from everyone's Important Dates?`);
+    message('confirm-text', `Remove ${editing.label} from everyone's Important Dates? Everyone's notes on it are removed too.`);
     message('remove-error', '');
     confirmation.showModal();
   };

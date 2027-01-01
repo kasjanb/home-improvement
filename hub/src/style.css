@@ -54,7 +54,8 @@ p.hub-panel { padding: 14px 16px; color: var(--muted); }
 .household-screen .hub-panel h2 { font-size: clamp(1.4rem, 5vw, 1.75rem); }
 .household-form { display: grid; gap: 10px; justify-items: start; margin: 10px 0 14px; }
 .household-form label { width: 100%; }
-.household-form input, .invite-result input { margin-top: 4px; }
+.household-form :is(input, select), .invite-result input { margin-top: 4px; }
+.household-form select { display: block; width: 100%; }
 .household-screen small { color: var(--muted); }
 .household-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
 .household-list li, .household-record, .invite-result { border-radius: 12px; padding: 12px; background: var(--soft); }

@@ -82,3 +82,39 @@
 .mod-important-dates .dates-pair { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); }
 .mod-important-dates .dialog-actions { flex-wrap: wrap; }
 .mod-important-dates .notice { margin: 8px 0; overflow-wrap: anywhere; }
+.mod-important-dates label > textarea {
+  display: block;
+  width: 100%;
+  margin-top: 3px;
+  padding: 7px 9px;
+  border: 1px solid var(--field-line);
+  border-radius: 10px;
+  background: var(--field);
+  color: var(--field-ink);
+  font: inherit;
+  resize: vertical;
+}
+.mod-important-dates textarea:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.mod-important-dates textarea:disabled { opacity: .58; }
+.mod-important-dates .dates-note { margin: 6px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.mod-important-dates .dates-note legend { float: left; width: 100%; padding: 0; font-weight: 700; }
+.mod-important-dates :is(#dates-note-hint, .dates-shared-notes p) { margin: 0; color: var(--muted); font-size: .86rem; }
+.mod-important-dates .dates-check { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.mod-important-dates .dates-check input { width: 20px; height: 20px; min-height: 0; margin: 0; }
+.mod-important-dates .dates-details .dates-note-tag { color: var(--ink); font-weight: 600; }
+.mod-important-dates .dates-auto {
+  flex: none;
+  justify-self: start;
+  width: fit-content;
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  color: var(--muted);
+  font-size: .78rem;
+  font-weight: 700;
+}
+.mod-important-dates .dates-details .dates-auto { margin-top: 4px; }
+.mod-important-dates .dates-shared-notes { margin: 4px 0 8px; }
+.mod-important-dates .dates-shared-notes h3 { font-size: 1rem; }
+.mod-important-dates .dates-shared-notes ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.mod-important-dates .dates-shared-notes li + li { margin-top: 6px; }

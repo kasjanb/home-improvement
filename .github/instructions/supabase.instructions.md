@@ -7,6 +7,7 @@ applyTo: "supabase/**"
 - `migrations/` is one global `NNN_snake_case.sql` sequence. Find module-owned tables/RPCs in the matching area guide.
 - Platform ownership: `003` membership; `020` session cutoff; `021` households, profiles, invites, platform settings/admin/audit and access helpers; `027` onboarding, settings and admin RPCs.
 - `031` enables household onboarding and removes the `household_members.household_id` default; all membership inserts must give the household explicitly.
+- Important Dates: `033` adds author-private notes and the per-household bank holiday region (public gov.uk dates are bundled in the app, not stored).
 - Scanning: `013`/`016` add allowance/reservation/refund; `030` scopes spending, receipts and scan reservation. `functions/scan-receipt/index.ts` calls Gemini for both scan kinds.
 
 ## Tests and gotchas

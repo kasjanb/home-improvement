@@ -10,8 +10,8 @@ The Supabase `scan-receipt` Edge Function uses Gemini for receipts and recipe ca
 - `modules/`: shopping-list-pal, todo, home-bills, contacts-trades, important-dates, meal-planner.
 - `shared/`: workspace package `@home-improvement/shared` and cross-module DB test harness.
 - `supabase/`: numbered migrations and Edge Functions for the shared backend.
-- `scripts/`: Pages assembly after the Hub build; guide check; workflow wait helper for backups and migrations.
-- `.github/workflows/`: Pages build/deploy, Supabase migration/function deploy and nightly encrypted database backup.
+- `scripts/`: Pages assembly after the Hub build; guide check; workflow wait helper for backups and migrations; bank holiday refresh.
+- `.github/workflows/`: Pages build/deploy, Supabase migration/function deploy, nightly encrypted database backup and weekly gov.uk bank holiday refresh.
 
 ## Run from the repository root
 

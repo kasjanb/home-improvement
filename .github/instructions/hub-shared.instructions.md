@@ -5,7 +5,7 @@ applyTo: "hub/**,shared/**"
 
 ## Map
 - `hub/src/main.ts`, `modules.ts`, `view.ts` and `updates.ts` run the shell, routes, menu, module registry and updates.
-- `session.ts` and `storage.ts` handle access/expiry and device state; `households.ts`, `household-view.ts`, `household-settings.ts` and `admin.ts` cover onboarding, settings and admin.
+- `session.ts` and `storage.ts` handle access/expiry and device state; `households.ts`, `household-view.ts`, `household-settings.ts` and `admin.ts` cover onboarding, settings and admin; `bank-holiday-settings.ts` is the owner's Important Dates region card.
 - `hub/vite.config.ts` builds the single PWA; legacy routes in `hub/public/` retire their old service workers.
 - `shared/src/auth.ts`, `module.ts`, `display.ts`, `styles.css` and `icons.ts` own common auth, module contract and UI.
 - New modules use a workspace `package.json` and `defineModule` in `module.ts`; the lazy entry point exports `mount`, `pendingOffline` and `forgetOffline`.

@@ -24,7 +24,7 @@ test('with invites enabled, every module respects household boundaries, includin
       const payer = await one(user, 'select id from public.home_bills_payers_view() where name = $1', [person]);
       await sql(user, 'insert into public.home_bills_bills (name, amount_pence, payer_id, payment_day) values ($1, 200, $2, 1)', [bill, payer.id]);
       await sql(user, "insert into public.contacts_trades_contacts (name, category) values ($1, 'Trades')", [contact]);
-      await sql(user, "insert into public.important_dates (label, kind, month, day) values ($1, 'Birthday', 5, 4)", [date]);
+      await sql(user, "insert into public.important_dates (label, kind, month, day) values ($1, 'birthday', 5, 4)", [date]);
       await sql(user, `insert into public.meal_planner_recipes (title, servings, ingredients, steps)
         values ($1, 2, $2::jsonb, array['Boil pasta'])`,
       [`Rollout recipe ${key}`, JSON.stringify([{ name: 'Pasta', quantity: '300 g', variant: '' }])]);

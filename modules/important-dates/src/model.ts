@@ -1,4 +1,9 @@
-export const kinds = ['Birthday', 'Anniversary', 'Other'] as const;
+// Categories are stored by key; labels are English for now and kept here so they can be translated later.
+export const kinds = ['birthday', 'anniversary', 'holiday', 'bank_holiday', 'other'] as const;
+export type Kind = typeof kinds[number];
+export const kindLabels: Record<Kind, string> = {
+  birthday: 'Birthday', anniversary: 'Anniversary', holiday: 'Holidays', bank_holiday: 'Bank holiday', other: 'Other',
+};
 export const months = [
   'January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December',
@@ -6,7 +11,7 @@ export const months = [
 
 export interface DateDetails {
   label: string;
-  kind: typeof kinds[number];
+  kind: Kind;
   month: number;
   day: number;
   original_year: number | null;
@@ -14,6 +19,19 @@ export interface DateDetails {
 
 export interface ImportantDate extends DateDetails {
   id: string;
+}
+
+export interface NoteDetails {
+  notes: string;
+  gift_ideas: string;
+  shared: boolean;
+}
+
+/** A person's note on a date. Only the author sees it unless it's shared with the household. */
+export interface DateNote extends NoteDetails {
+  id: string;
+  date_id: string;
+  author_id: string;
 }
 
 const monthLengths = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
@@ -48,8 +66,8 @@ export function milestone(entry: DateDetails, occurrenceYear: number): string {
   if (entry.original_year === null) return '';
   const years = occurrenceYear - entry.original_year;
   if (years < 1) return '';
-  if (entry.kind === 'Birthday') return `Turns ${years}`;
-  if (entry.kind !== 'Anniversary') return '';
+  if (entry.kind === 'birthday') return `Turns ${years}`;
+  if (entry.kind !== 'anniversary') return '';
   const last = years % 10;
   const suffix = [11, 12, 13].includes(years % 100) ? 'th' : last === 1 ? 'st' : last === 2 ? 'nd' : last === 3 ? 'rd' : 'th';
   return `${years}${suffix} anniversary`;

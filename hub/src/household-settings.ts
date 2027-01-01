@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@home-improvement/shared/auth';
 import { bindDisplaySettings, displaySettings } from '@home-improvement/shared/display';
+import { bankHolidayCard, loadBankHolidays, saveBankHolidays, type BankHolidaySetting } from './bank-holiday-settings';
 import { action, card, esc, field, roleName, screen, submit, when } from './household-view';
 import { invalidInvite, joinCode, rpc, type Household, type HouseholdContext, type Invite, type NewInvite } from './households';
 
@@ -81,6 +82,7 @@ export function renderSettings(root: HTMLElement, db: SupabaseClient | null, ini
   let context = initial;
   let invites: MemberInvite[] = [];
   let created: NewInvite | null = null;
+  let bankHolidays: BankHolidaySetting = undefined;
 
   async function loadInvites() {
     if (context?.role === 'owner' && db) invites = await rpc<MemberInvite[]>(db, 'household_list_invites');
@@ -127,6 +129,7 @@ export function renderSettings(root: HTMLElement, db: SupabaseClient | null, ini
             ${member.me ? '' : action('Remove', `data-remove="${esc(member.id)}"${lastOwner ? ' disabled' : ''}`)}
           </div>` : ''}</li>`;
         }).join('')}</ul>`));
+      ui.content.insertAdjacentHTML('beforeend', bankHolidayCard(bankHolidays, owner));
       if (owner) ui.content.insertAdjacentHTML('beforeend', card('Member invites', `
         <p>${context.invitesEnabled ? 'Invite someone who doesn’t already belong to a household.' : 'New member invites are off right now.'}</p>
         ${action('Create member invite', `data-create${context.invitesEnabled ? '' : ' disabled'}`, 'primary')}
@@ -149,6 +152,11 @@ export function renderSettings(root: HTMLElement, db: SupabaseClient | null, ini
     ui.form('household-name', async data => {
       await rpc(db, 'household_rename', { p_name: data.get('name') });
       await refresh('Household renamed.');
+    });
+    ui.form('bank-holidays', async data => {
+      bankHolidays = await saveBankHolidays(db, context!.household!.id, data.get('region'));
+      draw();
+      ui.announce('Bank holidays saved.');
     });
     ui.clicks('[data-role]', async button => {
       const member = context!.members.find(member => member.id === button.dataset.role)!;
@@ -187,5 +195,12 @@ export function renderSettings(root: HTMLElement, db: SupabaseClient | null, ini
   }
 
   draw();
-  if (context?.role === 'owner') void ui.run(loadInvites);
+  if (context?.household && db) {
+    const client = db;
+    void ui.run(async () => {
+      bankHolidays = await loadBankHolidays(client);
+      if (context?.role === 'owner') await loadInvites();
+      else draw();
+    });
+  }
 }

@@ -99,7 +99,9 @@ const CLIENT_WRITES = {
   home_bills_bills: 'DELETE,INSERT,UPDATE',
   home_bills_categories: 'DELETE,INSERT,UPDATE',
   home_bills_payers: 'INSERT',
+  important_date_notes: 'DELETE,INSERT,UPDATE',
   important_dates: 'DELETE,INSERT,UPDATE',
+  important_dates_settings: 'UPDATE',
   meal_planner_recipes: 'INSERT,UPDATE',
 };
 

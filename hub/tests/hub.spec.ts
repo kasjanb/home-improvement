@@ -39,7 +39,7 @@ async function seed(context: BrowserContext, entries: Record<string, string>) {
 
 async function backend(context: BrowserContext, member = true, remaining: number | null = 28_800_000) {
   const calls: string[] = [];
-  const state = { member, remaining, logoutFails: false, logoutScopes: [] as string[] };
+  const state = { member, remaining, logoutFails: false, logoutScopes: [] as string[], bankHolidays: 'england-and-wales' as string | null };
   await context.routeWebSocket('wss://hub-test.invalid/**', socket => {
     socket.onMessage(message => {
       const [joinRef, ref, topic, event, payload] = JSON.parse(String(message));
@@ -62,6 +62,13 @@ async function backend(context: BrowserContext, member = true, remaining: number
     const rpc = url.pathname.split('/').pop()!;
     calls.push(rpc);
     if (rpc === 'household_is_member') return reply(member);
+    if (rpc === 'important_dates_settings') {
+      if (request.method() === 'PATCH') {
+        expect(url.searchParams.get('household_id')).toBe(`eq.${ourHome}`);
+        state.bankHolidays = request.postDataJSON().bank_holiday_region;
+      }
+      return reply([{ bank_holiday_region: state.bankHolidays }]);
+    }
     if (rpc === 'household_session') return reply({ member: state.member, remaining_ms: state.remaining });
     if (rpc === 'household_context') {
       const jwt = request.headers().authorization.split('.')[1];
@@ -163,10 +170,11 @@ test('pastes a member invite from the approval gate and handles a link that can 
   await expect(page.getByText('The Orchard', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Leave household' })).toBeEnabled();
   await expect(page.getByRole('button', { name: 'Rename household' })).toHaveCount(0);
+  await expect(page.getByText('England and Wales bank holidays are shown. Only owners can change this.')).toBeVisible();
 });
 
 test('owner Settings updates names and manages one-time invites while protecting the last owner', async ({ context, page }) => {
-  await backend(context);
+  const { state } = await backend(context);
   await seed(context, { 'home-hub-auth': session(alice) });
   let name = 'Our home';
   let preferred: string | null = null;
@@ -230,6 +238,16 @@ test('owner Settings updates names and manages one-time invites while protecting
   await settings.getByRole('button', { name: 'Rename household' }).click();
   await expect(settings.getByRole('status')).toHaveText('Household renamed.');
   await householdPhoto(page, 'settings-phone.png');
+  const region = settings.getByRole('combobox', { name: 'Region' });
+  await expect(region).toHaveValue('england-and-wales');
+  await region.selectOption({ label: 'Scotland' });
+  await settings.getByRole('button', { name: 'Save bank holidays' }).click();
+  await expect(settings.getByRole('status')).toHaveText('Bank holidays saved.');
+  expect(state.bankHolidays).toBe('scotland');
+  await region.selectOption({ label: 'Off' });
+  await settings.getByRole('button', { name: 'Save bank holidays' }).click();
+  await expect(settings.getByRole('status')).toHaveText('Bank holidays saved.');
+  expect(state.bankHolidays).toBeNull();
   await settings.getByRole('button', { name: 'Make owner' }).click();
   await expect(settings.getByRole('button', { name: 'Leave household' })).toBeEnabled();
   await settings.getByRole('button', { name: 'Create member invite' }).click();
