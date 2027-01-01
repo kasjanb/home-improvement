@@ -32,6 +32,7 @@ export interface Trip {
 
 export interface Snapshot {
   member: boolean;
+  householdId?: string | null;
   tripId: string | null;
   items: Item[];
   history: Trip[];

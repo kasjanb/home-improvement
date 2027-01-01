@@ -2,6 +2,130 @@ import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { applyMigrations, createHouseholds, migrationFiles, OUR_HOME, supabaseShell } from '../../../shared/tests/households.mjs';
+
+test('shopping trips, list writes and repeat suggestions stay in their household', async () => {
+  const h = await createHouseholds();
+  try {
+    const snapshot = async user => (await h.one(user, 'select public.shopping_snapshot() as snapshot')).snapshot;
+    const add = (user, trip, name) => h.sql(user, "select public.shopping_save_item($1, null, $2, '2', '', 'produce')", [trip, name]);
+    const a = (await snapshot('a1')).tripId;
+    const b = (await snapshot('b1')).tripId;
+    assert.ok(a && b && a !== b);
+
+    await h.admin('select public.household_seed($1)', [h.B]);
+    assert.equal((await snapshot('b2')).tripId, b);
+    await assert.rejects(h.sql('b1', 'select public.household_seed_shopping_list($1)', [h.A]), { code: '42501' });
+    await assert.rejects(h.admin('insert into public.shopping_trips (household_id) values ($1)', [h.B]), { code: '23505' });
+
+    await add('a2', a, 'Private fennel');
+    await add('b2', b, 'Other home apples');
+    const before = await snapshot('a1');
+    const [{ id: itemA }] = before.items;
+    const [{ id: itemB }] = (await snapshot('b1')).items;
+    const foreignActiveWrites = [
+      ["select public.shopping_save_item($1, null, 'Pear', '', '', 'produce')", [a]],
+      ["select public.shopping_save_item($1, $2, 'Pear', '', '', 'produce')", [a, itemA]],
+      ['select public.shopping_set_checked($1, $2, true)', [a, itemA]],
+      ['select public.shopping_remove_item($1, $2)', [a, itemA]],
+      ['select public.shopping_finish($1, true)', [a]],
+      ['select public.shopping_finish($1, false, true)', [a]],
+    ];
+    for (const [sql, params] of foreignActiveWrites) {
+      await assert.rejects(h.sql('b2', sql, params), { code: 'SL001' });
+    }
+    for (const [sql] of foreignActiveWrites.slice(1, 4)) {
+      await assert.rejects(h.sql('b1', sql, [b, itemA]), { code: 'SL003' });
+    }
+    assert.deepEqual(await h.sql('b1', 'select id from public.shopping_trips where id = $1', [a]), []);
+    assert.deepEqual(await h.sql('b1', 'select id from public.shopping_items where trip_id = $1', [a]), []);
+    assert.deepEqual(await h.sql('a1', 'select id from public.shopping_items where id = $1', [itemB]), []);
+    const forged = "insert into public.shopping_items (household_id, trip_id, name, category) values ($1, $2, 'Banana', 'produce')";
+    await assert.rejects(h.sql('b1', forged, [h.A, a]), { code: '42501' });
+    await assert.rejects(h.admin(forged, [h.B, a]), { code: '23503' });
+
+    await h.sql('b2', 'select public.shopping_finish($1, false, true)', [b]);
+    const afterB = await snapshot('b1');
+    assert.notEqual(afterB.tripId, b);
+    assert.equal(afterB.householdId, h.B);
+    assert.deepEqual(afterB.history.map(trip => trip.id), [b]);
+    assert.deepEqual(afterB.items.map(item => [item.name, item.carry_count]), [['Other home apples', 1]]);
+    assert.deepEqual(await snapshot('a1'), before);
+
+    await h.sql('a2', 'select public.shopping_set_checked($1, $2, true)', [a, itemA]);
+    await h.sql('a1', 'select public.shopping_finish($1, false)', [a]);
+    const afterA = await snapshot('a1');
+    const foreignPastWrites = [
+      "select public.shopping_edit_past_item($1, $2, 'Pear', '', '', 'produce', true)",
+      'select public.shopping_remove_past_item($1, $2)',
+    ];
+    for (const sql of foreignPastWrites) {
+      await assert.rejects(h.sql('b2', sql, [a, itemA]), { code: 'SL009' });
+      await assert.rejects(h.sql('b2', sql, [b, itemA]), { code: 'SL003' });
+      await assert.rejects(h.sql('a1', sql, [b, itemB]), { code: 'SL009' });
+    }
+    assert.equal(afterA.householdId, h.A);
+    assert.deepEqual(afterA.history.map(trip => [trip.id, trip.total, trip.bought]), [[a, 1, 1]]);
+    assert.deepEqual(afterA.suggestions.map(item => item.name), ['Private fennel']);
+    assert.deepEqual(await snapshot('a1'), afterA);
+    assert.deepEqual(await snapshot('b2'), afterB);
+    assert.deepEqual(h.leaks(afterB, [h.A, a, afterA.tripId, itemA, 'Private fennel']), []);
+    assert.deepEqual(h.leaks(afterA, [h.B, b, afterB.tripId, itemB, 'Other home apples']), []);
+
+    // The pre-T2b spending RPC still creates a completed trip for a logged shop in "Our home".
+    const logged = await h.one('a1', `
+      with trip as (select gen_random_uuid() as id)
+      select id, public.shopping_save_spend(id, 0, true, 'Corner shop', (now() at time zone 'Europe/London')::date,
+        850, 0, false, '[]'::jsonb) as revision from trip
+    `);
+    assert.equal(logged.revision, 1);
+    assert.ok((await snapshot('a1')).history.some(trip => trip.id === logged.id));
+    assert.deepEqual(await snapshot('b2'), afterB);
+
+    const empty = { member: false, householdId: null, tripId: null, items: [], history: [], suggestions: [] };
+    assert.deepEqual(await snapshot('outsider'), empty);
+    await assert.rejects(add('outsider', a, 'Pear'), { code: '42501' });
+    await h.expireSession('a1');
+    assert.deepEqual(await snapshot('a1'), empty);
+    await h.admin('update public.households set disabled_at = now() where id = $1', [h.B]);
+    assert.deepEqual(await snapshot('b2'), empty);
+    await assert.rejects(add('b2', afterB.tripId, 'Pear'), { code: '42501' });
+  } finally {
+    await h.close();
+  }
+});
+
+test('existing shopping trips and items, including removals, are backfilled without changes', async () => {
+  const db = new PGlite();
+  try {
+    await supabaseShell(db);
+    const migration = (await migrationFiles()).find(name => name.endsWith('_households_shopping_list.sql'));
+    assert.ok(migration);
+    const number = Number(migration.slice(0, 3));
+    await applyMigrations(db, { before: number });
+    await db.exec(`
+      insert into public.shopping_items (trip_id, name, category)
+        select id, 'Active apples', 'produce' from public.shopping_trips where completed_at is null;
+      with past as (
+        insert into public.shopping_trips (completed_at) values (now()) returning id
+      )
+      insert into public.shopping_items (trip_id, name, category, checked, removed_at)
+        select id, 'Past pears', 'produce', true, null from past
+        union all select id, 'Removed pears', 'produce', false, now() from past;
+    `);
+    const tables = ['public.shopping_trips', 'public.shopping_items'];
+    const rows = async () => Promise.all(tables.map(async table =>
+      (await db.query(`select to_jsonb(t) - 'household_id' as data from ${table} t order by id`)).rows));
+    const before = await rows();
+    await applyMigrations(db, { from: number, before: number + 1 });
+    assert.deepEqual(await rows(), before);
+    for (const table of tables) {
+      assert.deepEqual((await db.query(`select distinct household_id from ${table}`)).rows, [{ household_id: OUR_HOME }]);
+    }
+  } finally {
+    await db.close();
+  }
+});
 
 test('only members can use the shared list; completed trips are immutable', async () => {
   const db = new PGlite();

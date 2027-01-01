@@ -46,6 +46,7 @@ export class ShopSync {
   version = 0;
   private readonly queue = new Map<string, Toggle>();
   private channel?: RealtimeChannel;
+  private realtimeHousehold?: string;
   private closed = false;
   private run?: Promise<void>;
   private dirty = false;
@@ -94,18 +95,31 @@ export class ShopSync {
   authenticate() {
     if (this.closed) return;
     this.authenticated = true;
-    if (!this.channel) {
-      this.channel = this.client.channel(`shopping-${this.user}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'shopping_items' }, () => void this.refresh())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'shopping_trips' }, () => void this.refresh())
-        .subscribe(status => {
-          if (this.closed) return;
-          this.live = status === 'SUBSCRIBED' && navigator.onLine;
-          this.changed();
-          void this.refresh();
-        });
-    }
     void this.refresh();
+  }
+
+  private subscribe(household?: string) {
+    if (household === this.realtimeHousehold) return;
+    const previous = this.channel;
+    this.channel = undefined;
+    this.realtimeHousehold = household;
+    this.live = false;
+    if (previous) void this.client.removeChannel(previous);
+    if (!household) return;
+
+    const filter = `household_id=eq.${household}`;
+    const channel = this.client.channel(`shopping-${this.user}-${household}`);
+    this.channel = channel;
+    const refresh = () => { if (this.channel === channel) void this.refresh(); };
+    channel
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shopping_items', filter }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'shopping_trips', filter }, refresh)
+      .subscribe(status => {
+        if (this.channel !== channel) return;
+        this.live = status === 'SUBSCRIBED' && navigator.onLine;
+        this.changed();
+        void this.refresh();
+      });
   }
 
   private online = () => { void this.refresh(); };
@@ -199,6 +213,7 @@ export class ShopSync {
       this.problem = '';
       this.snapshot = snapshot;
       this.version++;
+      this.subscribe(snapshot.member ? snapshot.householdId ?? undefined : undefined);
       if (!snapshot.member) {
         this.queue.clear();
         this.clearCache();
@@ -238,6 +253,7 @@ export class ShopSync {
       this.ready = false;
       if (!navigator.onLine) { this.offline(); return; }
       if (error instanceof ShopError && (error.code === '42501' || error.code === 'PGRST301')) {
+        this.subscribe();
         this.snapshot = null;
         this.queue.clear();
         this.clearCache();
@@ -256,7 +272,7 @@ export class ShopSync {
     window.removeEventListener('online', this.online);
     window.removeEventListener('offline', this.offline);
     document.removeEventListener('visibilitychange', this.visible);
-    if (this.channel) void this.client.removeChannel(this.channel);
+    this.subscribe();
     if (clear) this.clearCache();
   }
 }

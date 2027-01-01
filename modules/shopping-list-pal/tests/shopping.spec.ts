@@ -8,7 +8,7 @@ type Spend = Omit<TripSpend, 'lines_pence' | 'line_count' | 'counted_pence'> & {
 const londonDay = (when: Date | string) => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/London' }).format(new Date(when));
 const addDays = (day: string, days: number) => new Date(Date.parse(`${day}T12:00:00Z`) + days * 86_400_000).toISOString().slice(0, 10);
 
-type Channel = (table: string) => void;
+type Channel = (table: string, deletedId?: string) => void;
 const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 const shoppers = {
   alice: '00000000-0000-4000-8000-000000000001',
@@ -30,7 +30,9 @@ async function chooseTheme(page: Page, theme?: string) {
   return value;
 }
 
-function fakeHousehold({ spending = true, reports = true } = {}) {
+function fakeHousehold({ spending = true, reports = true, householdId = randomUUID() }: {
+  spending?: boolean; reports?: boolean; householdId?: string | null;
+} = {}) {
   let trip = randomUUID();
   const spends = new Map<string, Spend>();
   const stores = ["Sainsbury's", 'M&S'];
@@ -128,6 +130,8 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
   const history: Trip[] = [];
   const suggestions: ItemDetails[] = [];
   const channels = new Set<Channel>();
+  const bindingsSeen: { event: string; schema: string; table: string; filter?: string }[] = [];
+  let snapshotReads = 0;
   const current = () => items.filter(item => item.trip_id === trip);
   const notify = (table: string) => channels.forEach(channel => channel(table));
   const add = (name: string, category: Category, quantity = '', variant = '', checked = false) => {
@@ -142,7 +146,10 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
     notify('shopping_trips');
   };
   return {
-    add, finish, current, suggestions, finishCalls, spends, imports, aliases, scanRequests, failSave: () => { failNextSave = true; },
+    add, finish, current, suggestions, finishCalls, spends, imports, aliases, scanRequests, householdId, bindingsSeen,
+    get snapshotReads() { return snapshotReads; },
+    notifyDelete(id: string) { channels.forEach(channel => channel('shopping_trips', id)); },
+    failSave: () => { failNextSave = true; },
     loseReply: () => { loseNextReply = true; },
     scanReply: (status: number, body: unknown) => { scanReplies.push({ status, body }); },
     logged(store: string, purchased_on: string, paid_pence: number, lines: [string, number, Category?][]) {
@@ -174,10 +181,15 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
             socket.send(JSON.stringify([joinRef, replyRef, topic, event, payload]));
           };
           if (event === 'phx_join') {
-            const bindings = payload.config.postgres_changes.map((binding: object, index: number) => ({ ...binding, id: index + 1 }));
-            channel = table => {
-              const ids = bindings.filter((binding: { table: string }) => binding.table === table).map((binding: { id: number }) => binding.id);
-              send('postgres_changes', { ids, data: { schema: 'public', table, type: 'UPDATE', columns: [], record: {} } }, null);
+            const requested: typeof bindingsSeen = payload.config.postgres_changes;
+            bindingsSeen.push(...requested);
+            const bindings = requested.map((binding, index) => ({ ...binding, id: index + 1 }));
+            channel = (table, deletedId) => {
+              const ids = bindings.filter(binding => binding.table === table).map(binding => binding.id);
+              const change = deletedId
+                ? { type: 'DELETE', columns: [{ name: 'id', type: 'uuid' }], old_record: { id: deletedId } }
+                : { type: 'UPDATE', columns: [], record: {} };
+              send('postgres_changes', { ids, data: { schema: 'public', table, ...change } }, null);
             };
             if (who !== 'outsider') channels.add(channel);
             send('phx_reply', { status: 'ok', response: { postgres_changes: bindings } });
@@ -195,9 +207,10 @@ function fakeHousehold({ spending = true, reports = true } = {}) {
         if (url.pathname.endsWith('/household_is_member')) return reply(who !== 'outsider');
         if (url.pathname.endsWith('/household_session')) return reply({ member: who !== 'outsider', remaining_ms: 28_800_000 });
         if (url.pathname.endsWith('/shopping_snapshot')) {
+          snapshotReads++;
           return reply(who === 'outsider'
-            ? { member: false, tripId: null, items: [], history: [] }
-            : { member: true, tripId: trip, items: current(), history, suggestions });
+            ? { member: false, householdId: null, tripId: null, items: [], history: [] }
+            : { member: true, ...(householdId && { householdId }), tripId: trip, items: current(), history, suggestions });
         }
         if (who === 'outsider') return reply({ code: '42501', message: 'Not approved' }, 403);
         if (url.pathname === '/functions/v1/scan-receipt') {
@@ -373,6 +386,35 @@ test('shares the phone shopping flow and archives the final item states', async 
     await page.getByRole('button', { name: /0 of 1 picked up/ }).click();
     await expect(page.getByText('Skipped', { exact: true })).toBeVisible();
     await expect(page.getByText('Unwaxed')).toBeVisible();
+  } finally {
+    await other.close();
+  }
+});
+
+test('subscribes only to its household and refreshes safely on an ID-only delete event', async ({ context, page, browser, baseURL }) => {
+  const a = fakeHousehold();
+  const b = fakeHousehold();
+  a.add('Private fennel', 'produce');
+  b.add('Other home apples', 'produce');
+  await a.connect(context);
+  const other = await browser.newContext();
+  try {
+    await b.connect(other, 'bob');
+    const phone = await other.newPage();
+    await Promise.all([page.goto(`./${route}`), phone.goto(`${baseURL}${route}`)]);
+    await expect(page.getByText('Shared household list')).toBeVisible();
+    await expect(phone.getByText('Shared household list')).toBeVisible();
+    for (const home of [a, b]) {
+      expect(home.bindingsSeen).toEqual(['shopping_items', 'shopping_trips'].map(table => ({
+        event: '*', schema: 'public', table, filter: `household_id=eq.${home.householdId}`,
+      })));
+    }
+    await expect.poll(() => b.snapshotReads).toBeGreaterThanOrEqual(2);
+    const previousReads = b.snapshotReads;
+    b.notifyDelete(a.current()[0].trip_id);
+    await expect.poll(() => b.snapshotReads).toBeGreaterThan(previousReads);
+    await expect(phone.getByText('Other home apples')).toBeVisible();
+    await expect(phone.getByText('Private fennel')).toHaveCount(0);
   } finally {
     await other.close();
   }
@@ -707,7 +749,7 @@ test('logs an extra shop at another store and deletes it again', async ({ contex
 });
 
 test('keeps the shopping list working before the spending database update', async ({ context, page }) => {
-  const household = fakeHousehold({ spending: false });
+  const household = fakeHousehold({ spending: false, householdId: null });
   household.add('Lemons', 'produce', '', '', true);
   await household.connect(context);
   await page.goto(`./${route}`);
@@ -719,6 +761,7 @@ test('keeps the shopping list working before the spending database update', asyn
   await page.getByRole('button', { name: /1 of 1 picked up/ }).click();
   await expect(page.getByText('Bought', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Add spending' })).toHaveCount(0);
+  expect(household.bindingsSeen).toEqual([]);
 });
 
 test('reports spending by store and category and shows whether prices went up or down', async ({ context, page }) => {

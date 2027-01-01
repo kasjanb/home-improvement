@@ -55,7 +55,10 @@ async function backend(context: BrowserContext, member = true, remaining: number
     if (rpc === 'todo_snapshot') {
       return reply({ member, me: alice, tasks: [], history: [], people: [{ id: alice, name: 'Alice Example' }] });
     }
-    if (rpc === 'shopping_snapshot') return reply({ member, tripId: '10000000-0000-4000-8000-000000000001', items: [], history: [] });
+    if (rpc === 'shopping_snapshot') return reply({
+      member, householdId: member ? '20000000-0000-4000-8000-000000000001' : null,
+      tripId: '10000000-0000-4000-8000-000000000001', items: [], history: [],
+    });
     if (url.pathname === '/auth/v1/user') return reply({ id: alice, email: 'alice@example.com', aud: 'authenticated' });
     return route.fulfill({ status: 500, json: { message: `Unexpected test request ${url.pathname}` }, headers });
   });

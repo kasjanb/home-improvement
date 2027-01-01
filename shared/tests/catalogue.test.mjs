@@ -10,8 +10,6 @@ import { createHouseholds } from './households.mjs';
 
 // Tables whose rows belong to a household: household_id not null, and every policy uses current_household_id().
 const PENDING_TABLES = {
-  shopping_trips: 'T2a',
-  shopping_items: 'T2a',
   shopping_stores: 'T2b',
   shopping_products: 'T2b',
   shopping_spend: 'T2b',
@@ -56,15 +54,15 @@ const REVIEWED_DEFINER = {
   display_name: 'Not granted to clients; callers must limit whom they name',
   household_seed: 'Not granted to clients',
   platform_audit: 'Not granted to clients',
+  shopping_edit_past_item: 'Locks a finished list trip in the caller’s household before updating its item and price',
+  shopping_finish: 'Locks and finishes only the caller’s active trip and opens its replacement in the same household',
+  shopping_remove_item: 'Locks and removes from the caller’s active trip only',
+  shopping_remove_past_item: 'Locks a finished list trip in the caller’s household before removing its item',
+  shopping_save_item: 'Locks and writes only to the caller’s active trip',
+  shopping_set_checked: 'Locks and checks items only in the caller’s active trip',
 };
 
 const PENDING_DEFINER = {
-  shopping_finish: 'T2a',
-  shopping_remove_item: 'T2a',
-  shopping_save_item: 'T2a',
-  shopping_set_checked: 'T2a',
-  shopping_edit_past_item: 'T2b',
-  shopping_remove_past_item: 'T2b',
   shopping_delete_spend: 'T2b',
   shopping_save_receipt: 'T2b',
   shopping_save_spend: 'T2b',

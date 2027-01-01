@@ -58,4 +58,6 @@ The function allows calls from `https://kasjanb.github.io`. If Home Hub is publi
 
 ## Develop locally
 
+Trips, items and suggestions from trip history are private to each household. Realtime subscriptions filter trip and item changes by household; the app refreshes through the same scoped snapshot. Supabase does not apply Realtime filters or row-level security to `DELETE` events: their old record contains only the deleted row's UUID, so subscribers may see that UUID and the timing, not the row's contents. List item removals are soft deletes.
+
 Run Shopping List Pal inside Home Hub; see [Develop, test and deploy](../../README.md#develop-test-and-deploy). Run `npm run test:db -w shopping-list-pal` for the Postgres policy, trip-state, spending and receipt tests, plus the receipt-matching and `scan-receipt` function tests. These use synthetic receipts and a stubbed Gemini API. `npm test -w hub` includes the phone-browser flows in `tests/shopping.spec.ts`; set `SHOPPING_SCREENSHOTS=<folder>` to save screenshots. The browser tests use a stubbed Supabase service, so test real Google sign-in and Realtime separately on the hosted project.
