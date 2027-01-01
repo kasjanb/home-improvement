@@ -17,6 +17,7 @@ applyTo: "supabase/**"
 - Scope foreign references as well as row reads; no admin bypass for household data. Use optional `household_seed_<module>(uuid)` to initialize new households.
 - Every update/delete needs `WHERE`; definers use `search_path = ''`. Review function bodies on `main` before replacement, rebase and check numbering before push.
 - Don't edit/rename applied migrations or use the CLI's timestamp generator. Actions runs migrations then deploys functions; Pages deploys independently. See the [operator setup](../../README.md#database-migrations).
+- `.github/workflows/database-backup.yml` backs up `public`, `auth` and `supabase_migrations` nightly and test-restores each copy. A new schema or key table needs adding there; it and the migrations workflow wait for each other via `scripts/wait-for-workflow.sh`. Restore checklist: [README → Backups](../../README.md#backups).
 
 ## Decisions (2027-01-01)
 - Eight hours from original session creation, even after JWT refresh. One household per user; only the platform admin admits new households via owner invites.
@@ -28,4 +29,5 @@ applyTo: "supabase/**"
 - No in-app god mode, superuser, impersonation or "view as household". `platform_is_admin()` appears only in reviewed platform and recipe-admin RPCs; Admin sees member emails but never household data, and every action is audited.
 - Fixes and diagnostics happen in the Supabase dashboard (2FA) only; record any manual data change as a `platform_audit_log` row with `action = 'manual'`.
 - 20 receipt and 50 card scans per person daily; default app caps are 200 receipts and 300 cards, and each household has an on/off switch.
+- Backups: free nightly encrypted `pg_dump` (GnuPG, `BACKUP_PASSPHRASE`) to the private home-improvement-backups repo, newest 30 kept, instead of Supabase Pro. Never store or upload an unencrypted dump.
 - Send no names, emails or addresses to cloud AI; strip metadata, cover private content and don't store or log scan input/output.

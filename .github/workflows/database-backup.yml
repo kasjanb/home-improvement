@@ -1,0 +1,202 @@
+name: Database backup
+
+# Nightly encrypted backup of the production database (public, auth and migration history).
+# Each run dumps, encrypts with BACKUP_PASSPHRASE, decrypts and restores the copy into a throwaway
+# Postgres to prove it works, then pushes only the encrypted file to the private
+# kasjanb/home-improvement-backups repository, keeping the newest 30. The connection and an API
+# call also keep the free Supabase project from pausing. See "Backups" in README.md.
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: supabase-backup-production
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  SUPABASE_PROJECT_REF: yytbjoifwvcljsbjgvqg
+  BACKUP_REPO: kasjanb/home-improvement-backups
+  KEEP: 30
+
+jobs:
+  backup:
+    name: Back up, verify and store
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+      PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+      BACKUP_DEPLOY_KEY: ${{ secrets.BACKUP_DEPLOY_KEY }}
+      SUPABASE_URL: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_URL }}
+      SUPABASE_KEY: ${{ vars.SHOPPING_LIST_PAL_SUPABASE_PUBLISHABLE_KEY }}
+    steps:
+      - name: Check secrets
+        run: |
+          echo "WORK=$RUNNER_TEMP/backup" >> "$GITHUB_ENV"
+          missing=()
+          [[ -n "$SUPABASE_ACCESS_TOKEN" ]] || missing+=(SUPABASE_ACCESS_TOKEN)
+          [[ -n "$PGPASSWORD" ]] || missing+=(SUPABASE_DB_PASSWORD)
+          [[ -n "$BACKUP_PASSPHRASE" ]] || missing+=(BACKUP_PASSPHRASE)
+          [[ -n "$BACKUP_DEPLOY_KEY" ]] || missing+=(BACKUP_DEPLOY_KEY)
+          [[ -n "$SUPABASE_URL" ]] || missing+=("variable SHOPPING_LIST_PAL_SUPABASE_URL")
+          [[ -n "$SUPABASE_KEY" ]] || missing+=("variable SHOPPING_LIST_PAL_SUPABASE_PUBLISHABLE_KEY")
+          if (( ${#missing[@]} )); then
+            echo "::error::Missing repository secret(s) or variable(s): ${missing[*]}. See README → Backups."
+            exit 1
+          fi
+          if (( ${#BACKUP_PASSPHRASE} < 16 )); then
+            echo "::error::BACKUP_PASSPHRASE must be at least 16 characters. Replace it (README → Backups)."
+            exit 1
+          fi
+
+      - name: Keep the project awake (API call)
+        run: |
+          curl -fsS -o /dev/null --retry 3 "$SUPABASE_URL/auth/v1/health" -H "apikey: $SUPABASE_KEY"
+
+      - uses: actions/checkout@v4
+
+      - name: Wait for Supabase migrations to finish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/wait-for-workflow.sh supabase-migrations.yml 1800
+
+      - uses: supabase/setup-cli@v3
+        with:
+          version: 3.8.0
+
+      - name: Find the database
+        run: |
+          supabase link --project-ref "$SUPABASE_PROJECT_REF" --agent no
+          if [[ ! -s supabase/.temp/pooler-url ]]; then
+            echo "::error::supabase link couldn't read the connection pooler settings. Give SUPABASE_ACCESS_TOKEN the permission \"Connection pooling: Read\", then rerun."
+            exit 1
+          fi
+          pooler=$(< supabase/.temp/pooler-url)
+          if [[ ! "$pooler" =~ ^postgres(ql)?://([^:@/]+)(:[^@]*)?@([^:/]+)(:[0-9]+)?/([^?]+) ]]; then
+            echo "::error::Unexpected pooler URL format from supabase link."
+            exit 1
+          fi
+          # pg_dump needs a session, so use the pooler's session mode (port 5432), not transaction mode.
+          {
+            echo "PGUSER=${BASH_REMATCH[2]}"
+            echo "PGHOST=${BASH_REMATCH[4]}"
+            echo "PGDATABASE=${BASH_REMATCH[6]}"
+            echo "PGPORT=5432"
+            echo "PGSSLMODE=require"
+          } >> "$GITHUB_ENV"
+          mkdir -m 700 -p "$WORK"
+
+      - name: Dump the database
+        run: |
+          pg() { docker run --rm --network host --user "$(id -u):$(id -g)" -v "$WORK:/work" \
+            -e PGUSER -e PGHOST -e PGDATABASE -e PGPORT -e PGSSLMODE -e PGPASSWORD "$@"; }
+          num=$(pg postgres:17 psql -Atc 'show server_version_num')
+          major=$((num / 10000))
+          echo "Server is Postgres $major."
+          echo "PG_IMAGE=postgres:$major" >> "$GITHUB_ENV"
+          # Custom format (compressed). auth holds accounts; supabase_migrations holds the migration history.
+          pg "postgres:$major" pg_dump --format=custom --lock-wait-timeout=120s \
+            --schema=public --schema=auth --schema=supabase_migrations --file=/work/plain.dump
+          echo "Dump size: $(du -h "$WORK/plain.dump" | cut -f1)"
+
+      - name: Encrypt, then decrypt a copy
+        run: |
+          stamp=$(date -u +%Y%m%dT%H%M%SZ)
+          echo "BACKUP_FILE=home-hub-$stamp.dump.gpg" >> "$GITHUB_ENV"
+          gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3 \
+            --symmetric --cipher-algo AES256 --s2k-mode 3 --s2k-digest-algo SHA512 --s2k-count 65011712 \
+            --compress-algo none --output "$WORK/home-hub-$stamp.dump.gpg" "$WORK/plain.dump" \
+            3< <(printf '%s' "$BACKUP_PASSPHRASE")
+          gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-fd 3 \
+            --decrypt --output "$WORK/decrypted.dump" "$WORK/home-hub-$stamp.dump.gpg" \
+            3< <(printf '%s' "$BACKUP_PASSPHRASE")
+          cmp "$WORK/plain.dump" "$WORK/decrypted.dump"
+          size=$(stat -c %s "$WORK/home-hub-$stamp.dump.gpg")
+          if (( size > 95000000 )); then
+            echo "::error::The encrypted backup is $size bytes, too big for a GitHub file (100 MB). Switch storage before it fails."
+            exit 1
+          fi
+          echo "Encrypted backup: $size bytes; decrypted copy matches."
+
+      - name: Restore the decrypted copy into a throwaway Postgres
+        run: |
+          docker run -d --name restore-check -e POSTGRES_PASSWORD="$(openssl rand -hex 24)" "$PG_IMAGE" > /dev/null
+          for _ in $(seq 30); do docker exec restore-check pg_isready -U postgres -q && break; sleep 2; done
+          docker exec restore-check pg_isready -U postgres
+          sql() { docker exec -i restore-check psql -U postgres -v ON_ERROR_STOP=1 -Atq "$@"; }
+          # Supabase's API roles, which the row-level security policies name.
+          sql -c "create role anon nologin; create role authenticated nologin; create role service_role nologin;
+                  create role authenticator nologin; create role supabase_auth_admin nologin;"
+          # Same steps as README → Backups: skip "CREATE SCHEMA public", which every database already has.
+          docker cp "$WORK/decrypted.dump" restore-check:/tmp/check.dump
+          docker exec restore-check sh -c "pg_restore -l /tmp/check.dump | grep -v ' SCHEMA - public ' > /tmp/check.list"
+          docker exec restore-check pg_restore -U postgres -d postgres -L /tmp/check.list \
+            --no-owner --no-acl --exit-on-error --single-transaction /tmp/check.dump
+          # Fail unless every key table came back with rows. Only counts are printed, never data.
+          sql <<'SQL'
+          do $$
+          declare
+            t text;
+            n bigint;
+          begin
+            foreach t in array array['auth.users', 'public.households', 'public.household_members',
+                                     'public.user_profiles', 'supabase_migrations.schema_migrations'] loop
+              if to_regclass(t) is null then
+                raise exception 'Restore check: table % is missing', t;
+              end if;
+              execute format('select count(*) from %s', t) into n;
+              raise notice '% rows in %', n, t;
+              if n = 0 then
+                raise exception 'Restore check: table % is empty', t;
+              end if;
+            end loop;
+          end $$;
+          SQL
+          echo "Restored tables: $(sql -c "select count(*) from pg_tables where schemaname in ('public','auth','supabase_migrations')")"
+
+      - name: Store the encrypted file in the private repository
+        run: |
+          key="$WORK/deploy_key"
+          (umask 077; printf '%s\n' "$BACKUP_DEPLOY_KEY" > "$key")
+          curl -fsS https://api.github.com/meta | jq -r '.ssh_keys[] | "github.com " + .' > "$WORK/known_hosts"
+          export GIT_SSH_COMMAND="ssh -i $key -o IdentitiesOnly=yes -o UserKnownHostsFile=$WORK/known_hosts -o StrictHostKeyChecking=yes"
+          if ! git clone --quiet --depth 1 "git@github.com:$BACKUP_REPO.git" "$WORK/store"; then
+            echo "::error::Couldn't clone $BACKUP_REPO. Check the BACKUP_DEPLOY_KEY secret and the repository's deploy key (README → Backups)."
+            exit 1
+          fi
+          cd "$WORK/store"
+          mkdir -p backups
+          cp "$WORK/$BACKUP_FILE" backups/
+          ls backups/home-hub-*.dump.gpg | sort | head -n -"$KEEP" | xargs -r rm -f
+          cat > README.md <<EOF
+          # Home Hub database backups
+
+          Written nightly by the **Database backup** workflow in kasjanb/home-improvement. Each file is a
+          \`pg_dump\` custom-format dump encrypted with GnuPG (AES-256, passphrase in the owner's password
+          manager). The newest $KEEP are kept; history is replaced on every run so older copies really go.
+          Restore steps: see "Backups" in the home-improvement README.
+          EOF
+          # A single fresh commit each time, so removed backups don't linger in git history.
+          git checkout --quiet --orphan next
+          git add -A
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit --quiet -m "Backup $BACKUP_FILE (keeping newest $KEEP)"
+          git push --quiet --force origin next:main
+          echo "Stored $BACKUP_FILE; $(ls backups | wc -l) backup(s) kept."
+
+      - name: Remove unencrypted files
+        if: always()
+        run: |
+          docker rm -f restore-check > /dev/null 2>&1 || true
+          rm -rf "$WORK"

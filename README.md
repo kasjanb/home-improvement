@@ -84,6 +84,29 @@ The first migrations were run by hand, so the project had no migration history. 
 
 Pushes before the baseline stop with an error instead of re-running old migrations.
 
+## Backups
+
+[**Actions → Database backup**](.github/workflows/database-backup.yml) runs nightly at 02:17 UTC, and you can run it by hand. It dumps the `public`, `auth` (accounts) and `supabase_migrations` schemas with `pg_dump`, encrypts the file with GnuPG (AES-256) and pushes only the encrypted file to the private repository [kasjanb/home-improvement-backups](https://github.com/kasjanb/home-improvement-backups). The newest 30 copies are kept; each run replaces that repository's history, so older copies are really removed. Before storing, every run decrypts the copy, restores it into a throwaway Postgres and fails unless accounts, households, members, profiles and migration history all have rows. It waits for any running **Supabase migrations** run (and vice versa), and its database connection and API call keep the free project from pausing. GitHub notifies you when a scheduled run fails.
+
+It uses the two migration secrets plus:
+
+| Secret | What it is |
+|---|---|
+| `BACKUP_PASSPHRASE` | Encryption passphrase, at least 16 characters. Keep it in your password manager: without it no backup can be opened. If you change it, older files still need the old one. |
+| `BACKUP_DEPLOY_KEY` | Private half of a write deploy key on the backups repository (**home-improvement-backups → Settings → Deploy keys**). To replace it, make a new key pair, add the public half there with write access and put the private half in this secret. |
+
+### Restore checklist
+
+Restore into a **new, empty** Supabase project (restoring accounts over existing ones fails). You need GnuPG and Postgres 17 client tools (on a Mac: `brew install gnupg libpq`).
+
+1. Download the newest `backups/home-hub-*.dump.gpg` from the backups repository.
+2. Decrypt it (asks for the passphrase): `gpg --output home-hub.dump --decrypt home-hub-<date>.dump.gpg`.
+3. In the new project, copy the **Session pooler** connection string from **Connect**, then in the terminal: `export DB='<connection string without the password>'` and `read -rs PGPASSWORD && export PGPASSWORD` (type the database password; nothing is shown).
+4. Accounts first: `pg_restore --data-only --schema=auth -f auth.sql home-hub.dump`, then `psql "$DB" -v ON_ERROR_STOP=1 --single-transaction -c 'set session_replication_role = replica' -f auth.sql`.
+5. App data and migration history: `pg_restore -l home-hub.dump | grep -v ' SCHEMA - public ' > restore.list`, then `pg_restore -d "$DB" -L restore.list --schema=public --schema=supabase_migrations --no-owner --exit-on-error --single-transaction home-hub.dump`.
+6. Point Home Hub at the new project: update `SUPABASE_PROJECT_REF` in both workflows, the Actions variables under [Develop, test and deploy](#develop-test-and-deploy), the [migration secrets](#secrets), Google sign-in and redirect URLs (see [Supabase settings](#supabase-settings)) and the Edge Function secret `GEMINI_API_KEY`. Then run **Supabase migrations** to deploy the functions.
+7. Sign in and check your household, then delete `home-hub.dump`, `auth.sql` and `restore.list`.
+
 ## Diagnostics
 
 - **Site or backend out of date:** check **Actions → Home Improvement Pages** and, after backend changes, **Actions → Supabase migrations**. In the app, use **Menu → Check for updates**.
