@@ -40,7 +40,7 @@ Existing data stays where it is in Supabase. On a device that used the separate 
    - `forgetOffline(user)`
 2. Scope every style rule under the module's root class, as the existing modules do, so modules don't restyle each other. Import common code from `@home-improvement/shared` rather than copying it.
 3. Add the module to the list in `hub/src/modules.ts`. That list sets the order on the main menu and in the slide-out menu.
-4. If the module uses Supabase, add its schema as the next numbered migration (see [naming](#naming-rule)) and use `public.household_is_member()` in its access policies. Never put a database password, secret key or service-role key in the repository or the build.
+4. If the module uses Supabase, add its schema as the next numbered migration (see [naming](#naming-rule)) and give each table a not-null `household_id` and use `public.current_household_id()` in its access policies (see [Households](#households)). Never put a database password, secret key or service-role key in the repository or the build.
 5. Add its README and `REVIEW.md`, and a row in the table above. Then run `npm install` from the root so the lockfile includes the new workspace.
 
 ## Supabase settings
@@ -51,7 +51,23 @@ Home Hub signs in from one address, `https://kasjanb.github.io/home-improvement/
 - Make sure **Redirect URLs** allows that address. `https://kasjanb.github.io/home-improvement/**` covers it, along with any future address on the site.
 - For local development, also add `http://localhost:5173/`.
 
-Approvals live in `public.household_members`. [003 — Shared household members](supabase/migrations/003_shared_household_members.sql) copied the approvals already in `shopping_members`. Manage approvals in `household_members` only. See [the Shopping List Pal setup](modules/shopping-list-pal/README.md#set-up-the-backend) for the Google provider and first-time approvals.
+Approvals live in `public.household_members`. [003 — Shared household members](supabase/migrations/003_shared_household_members.sql) copied the approvals already in `shopping_members`. Manage approvals in `household_members` only. See [the Shopping List Pal setup](modules/shopping-list-pal/README.md#set-up-the-backend) for the Google provider and first-time approvals. Inserting only a `user_id` in the SQL Editor still works: it adds that person to "Our home" as a member (see [Households](#households)).
+
+### Households
+
+Home Hub is moving to support several households, each with its own private data. The first step, [021 — Households foundation](supabase/migrations/021_households_foundation.sql), changes nothing you'd notice:
+
+- Everyone approved before it joined the founding household **"Our home"** (`00000000-0000-4000-8000-000000000001`) as an **owner**. Module data hasn't moved yet; each module gains a `household_id` column in its own later migration.
+- `public.household_members` now also records each person's `household_id`, `role` (`owner` or `member`), `joined_at` and `added_by`. A person belongs to one household at most.
+- New tables: `households`, `user_profiles` (preferred names), `household_invites` and `household_invite_attempts` (invite links, not in use yet), `platform_admins`, `platform_settings` and `platform_audit_log` (append-only). Clients can't read or write any of them directly.
+- `public.current_household_id()` is the single source of household access. It returns the caller's household only while their Supabase session is under eight hours old and the household isn't disabled. `household_is_member()` and `household_session()` keep their names, results and the [eight-hour rule](#session-lifetime).
+- **Safety switch:** `platform_settings.multi_household_enabled` is off, so the database refuses to create any household other than "Our home". It stays off until every module keeps households apart and the isolation tests prove it.
+- **Platform admin:** add your account by hand in the SQL Editor with `insert into public.platform_admins (user_id) values ('<your auth.users id>');`, so no account ID is committed. Admin rights manage households and invites only; they never open another household's lists, tasks, bills, contacts or dates. Use the Supabase dashboard (with two-factor sign-in) for diagnostics.
+
+When a module moves to households, it follows the pattern in the plan: a not-null `household_id` defaulting to `public.current_household_id()`, policies using `household_id = (select public.current_household_id())`, explicit household filters in security definer functions, and an optional `public.household_seed_<module>(uuid)` that sets up a new household's defaults. Two shared tests check this:
+
+- [`shared/tests/households.mjs`](shared/tests/households.mjs) is the isolation harness. It builds an in-memory database with "Our home" (A) and a second household (B), two people in each, a person with no household, and `as(user)` to sign in as any of them with a live session. Module tests use it to prove B can't read, change or point at A's data.
+- [`shared/tests/catalogue.test.mjs`](shared/tests/catalogue.test.mjs) is the catalogue guard. Every table must be household-scoped or on a reviewed allowlist, every security definer function must be reviewed, every function sets `search_path = ''`, client write grants stay on an allowlist, and only platform RPCs may check `platform_is_admin()`. Modules not yet moved are listed as **pending**; remove their entries when they move.
 
 ### Session lifetime
 

@@ -1,0 +1,187 @@
+// Catalogue guard for multiple households. It inspects the database after every migration, so a new table,
+// function or grant can't skip household isolation unnoticed. Keep it forever.
+//
+// While a module is being moved to households, its objects sit in a PENDING list with the task that moves them.
+// When the task lands, delete its entries: the test fails if a pending object already complies or no longer
+// exists, so the lists only shrink. The go-live task (T10) empties them.
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { createHouseholds } from './households.mjs';
+
+// Tables whose rows belong to a household: household_id not null, and every policy uses current_household_id().
+const PENDING_TABLES = {
+  shopping_trips: 'T2a',
+  shopping_items: 'T2a',
+  shopping_stores: 'T2b',
+  shopping_products: 'T2b',
+  shopping_spend: 'T2b',
+  shopping_purchases: 'T2b',
+  shopping_receipt_aliases: 'T2b',
+  shopping_receipt_imports: 'T2b',
+  todo_tasks: 'T3',
+  todo_household: 'T3',
+  home_bills_payers: 'T4',
+  home_bills_categories: 'T4',
+  home_bills_bills: 'T4',
+  contacts_trades_contacts: 'T5',
+  important_dates: 'T6',
+  meal_planner_recipes: 'T7',
+};
+
+// Tables that aren't household-scoped by design. Clients get no table privileges at all; access is through RPCs.
+const RPC_ONLY_TABLES = {
+  households: 'Membership; read through household and platform RPCs',
+  household_members: 'Membership; read through household and platform RPCs',
+  household_invites: 'Invites; codes are stored hashed',
+  household_invite_attempts: 'Per-person rate limit',
+  user_profiles: 'Per-person preferred name, kept when someone leaves',
+  platform_admins: 'Platform admins, added by hand in the SQL Editor',
+  platform_settings: 'Safety switch and whole-app caps',
+  platform_audit_log: 'Append-only audit log',
+  shopping_scan_usage: 'Per-person daily scan allowance',
+  todo_create_receipts: 'Per-person offline create receipts',
+  shopping_members: 'Legacy approvals, superseded by household_members',
+};
+
+// Shared tables that clients read directly, each with its reviewed rule. T7 adds recipes here.
+const SHARED_TABLES = {};
+
+// Security definer functions reviewed for household scoping, with the reason each is safe.
+const REVIEWED_DEFINER = {
+  current_household_id: 'Returns only the caller’s own household',
+  household_is_member: 'Returns only whether the caller has a household',
+  household_is_owner: 'Returns only whether the caller owns their household',
+  household_session: 'Returns only the caller’s own session status',
+  platform_is_admin: 'Returns only whether the caller is a platform admin',
+  display_name: 'Not granted to clients; callers must limit whom they name',
+  household_seed: 'Not granted to clients',
+  platform_audit: 'Not granted to clients',
+};
+
+const PENDING_DEFINER = {
+  shopping_finish: 'T2a',
+  shopping_remove_item: 'T2a',
+  shopping_save_item: 'T2a',
+  shopping_set_checked: 'T2a',
+  shopping_edit_past_item: 'T2b',
+  shopping_remove_past_item: 'T2b',
+  shopping_delete_spend: 'T2b',
+  shopping_save_receipt: 'T2b',
+  shopping_save_spend: 'T2b',
+  shopping_scan_allowance: 'T2b',
+  shopping_scan_refund: 'T2b',
+  shopping_scan_reserve: 'T2b',
+  todo_archive: 'T3',
+  todo_archive_done: 'T3',
+  todo_bump_household: 'T3',
+  todo_create_task: 'T3',
+  todo_delete: 'T3',
+  todo_edit_task: 'T3',
+  todo_lock_task: 'T3',
+  todo_require_member: 'T3',
+  todo_save_task: 'T3',
+  todo_set_done: 'T3',
+  todo_snapshot: 'T3',
+};
+
+// Functions that may check platform_is_admin(). It must never open household module data (plan 2.7).
+const PLATFORM_RPCS = new Set(['platform_is_admin']);
+
+// Direct table writes clients may make, all under RLS. Anything else goes through RPCs.
+const CLIENT_WRITES = {
+  contacts_trades_contacts: 'DELETE,INSERT,UPDATE',
+  home_bills_bills: 'DELETE,INSERT,UPDATE',
+  home_bills_categories: 'DELETE,INSERT,UPDATE',
+  home_bills_payers: 'INSERT',
+  important_dates: 'DELETE,INSERT,UPDATE',
+  meal_planner_recipes: 'DELETE,INSERT,UPDATE',
+};
+
+// Functions anyone (including signed-out requests) may run: pure helpers that read no tables.
+const ANON_EXECUTE = new Set(['meal_planner_valid_ingredients', 'meal_planner_valid_steps', 'shopping_key', 'shopping_receipt_key']);
+
+test('catalogue guard: every table, function and grant is household-scoped or reviewed', async () => {
+  const h = await createHouseholds();
+  try {
+    const rows = async text => (await h.db.query(text)).rows;
+    const problems = [];
+
+    const tables = await rows(`
+      select c.relname as name, c.relrowsecurity as rls,
+        coalesce((select a.attnotnull from pg_attribute a
+          where a.attrelid = c.oid and a.attname = 'household_id' and not a.attisdropped), false) as scoped,
+        coalesce((select array_agg(concat_ws(' ', p.qual, p.with_check)) from pg_policies p
+          where p.schemaname = 'public' and p.tablename = c.relname), '{}') as policies,
+        exists (select 1 from information_schema.role_table_grants g
+          where g.table_schema = 'public' and g.table_name = c.relname
+            and g.grantee in ('anon', 'authenticated', 'PUBLIC')) as granted
+      from pg_class c
+      where c.relnamespace = 'public'::regnamespace and c.relkind in ('r', 'p', 'v', 'm', 'f')
+      order by 1`);
+    const byName = new Map(tables.map(table => [table.name, table]));
+    const householdScoped = table => table.scoped && table.policies.length > 0
+      && table.policies.every(policy => policy.includes('current_household_id'));
+
+    for (const table of tables) {
+      if (!table.rls) problems.push(`${table.name}: row level security is off`);
+      if (RPC_ONLY_TABLES[table.name]) {
+        if (table.granted) problems.push(`${table.name}: RPC-only table has client privileges`);
+      } else if (SHARED_TABLES[table.name]) {
+        // Reviewed individually in its module's tests.
+      } else if (PENDING_TABLES[table.name]) {
+        if (householdScoped(table)) problems.push(`${table.name}: now household-scoped; remove it from PENDING_TABLES (${PENDING_TABLES[table.name]})`);
+      } else if (!householdScoped(table)) {
+        problems.push(`${table.name}: needs a not-null household_id and policies using current_household_id(), or a reviewed allowlist entry`);
+      }
+    }
+    for (const name of [...Object.keys(PENDING_TABLES), ...Object.keys(RPC_ONLY_TABLES), ...Object.keys(SHARED_TABLES)]) {
+      if (!byName.has(name)) problems.push(`${name}: allowlisted but doesn't exist; remove the entry`);
+    }
+
+    const functions = await rows(`
+      select p.proname as name, p.prosecdef as definer, p.prosrc as body,
+        coalesce(p.proconfig @> array['search_path=""'], false) as empty_path,
+        has_function_privilege('anon', p.oid, 'execute') as anon
+      from pg_proc p where p.pronamespace = 'public'::regnamespace order by 1`);
+    const names = new Set(functions.map(fn => fn.name));
+    for (const fn of functions) {
+      if (!fn.empty_path) problems.push(`${fn.name}: must set search_path = ''`);
+      if (fn.definer && !REVIEWED_DEFINER[fn.name] && !PENDING_DEFINER[fn.name] && !PLATFORM_RPCS.has(fn.name)) {
+        problems.push(`${fn.name}: security definer function is not on the reviewed list`);
+      }
+      if (PENDING_DEFINER[fn.name] && fn.body.includes('current_household_id')) {
+        problems.push(`${fn.name}: now uses current_household_id(); move it from PENDING_DEFINER (${PENDING_DEFINER[fn.name]}) to REVIEWED_DEFINER`);
+      }
+      if (fn.name !== 'platform_is_admin' && /platform_is_admin/.test(fn.body) && !PLATFORM_RPCS.has(fn.name)) {
+        problems.push(`${fn.name}: checks platform_is_admin() but isn't a reviewed platform RPC`);
+      }
+      if (fn.anon && !ANON_EXECUTE.has(fn.name)) problems.push(`${fn.name}: signed-out requests can run it`);
+    }
+    for (const name of [...Object.keys(REVIEWED_DEFINER), ...Object.keys(PENDING_DEFINER), ...ANON_EXECUTE]) {
+      if (!names.has(name)) problems.push(`${name}: allowlisted function doesn't exist; remove the entry`);
+    }
+
+    for (const policy of await rows(`select tablename, policyname from pg_policies
+      where schemaname = 'public' and concat_ws(' ', qual, with_check) like '%platform_is_admin%'`)) {
+      problems.push(`${policy.tablename}.${policy.policyname}: policies must not use platform_is_admin()`);
+    }
+
+    const writes = Object.fromEntries((await rows(`
+      select table_name as name, grantee, string_agg(privilege_type, ',' order by privilege_type) as privileges
+      from information_schema.role_table_grants
+      where table_schema = 'public' and grantee in ('anon', 'authenticated', 'PUBLIC') and privilege_type <> 'SELECT'
+      group by 1, 2 order by 1, 2`)).map(grant => {
+      if (grant.grantee !== 'authenticated') problems.push(`${grant.name}: ${grant.grantee} may ${grant.privileges}`);
+      return [grant.name, grant.privileges];
+    }));
+    for (const name of new Set([...Object.keys(writes), ...Object.keys(CLIENT_WRITES)])) {
+      if ((writes[name] ?? '') !== (CLIENT_WRITES[name] ?? '')) {
+        problems.push(`${name}: clients may ${writes[name] || 'not write'}, allowlisted ${CLIENT_WRITES[name] || 'none'}`);
+      }
+    }
+
+    assert.deepEqual(problems, []);
+  } finally {
+    await h.close();
+  }
+});

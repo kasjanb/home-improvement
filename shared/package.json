@@ -12,5 +12,11 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.107.0"
+  },
+  "scripts": {
+    "test:db": "node --test tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.4.6"
   }
 }

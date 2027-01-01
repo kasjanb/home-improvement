@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readdir, readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 
@@ -10,7 +10,7 @@ test('only an approved user with a live session under eight hours can access hou
       create role anon;
       create role authenticated;
       create schema auth;
-      create table auth.users (id uuid primary key);
+      create table auth.users (id uuid primary key, raw_user_meta_data jsonb not null default '{}');
       create table auth.sessions (id uuid primary key, user_id uuid not null, created_at timestamptz not null);
       create function auth.jwt() returns jsonb language sql stable as $$
         select current_setting('request.jwt.claims', true)::jsonb
@@ -20,8 +20,9 @@ test('only an approved user with a live session under eight hours can access hou
       $$;
       create publication supabase_realtime;
     `);
-    for (const file of ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql', '020_household_session_lifetime.sql']) {
-      await db.exec(await readFile(new URL(`../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
+    const migrations = new URL('../../supabase/migrations/', import.meta.url);
+    for (const file of (await readdir(migrations)).filter(name => name.endsWith('.sql')).sort()) {
+      await db.exec(await readFile(new URL(file, migrations), 'utf8'));
     }
     const [alice, outsider, recent, expired, missing] = [1, 2, 3, 4, 5].map(n => `00000000-0000-4000-8000-00000000000${n}`);
     await db.query('insert into auth.users values ($1), ($2)', [alice, outsider]);

@@ -40,6 +40,7 @@ function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateRespo
   const receipts = new Set<string>();
   const spawned = new Set<string>();
   const createAttempts: string[] = [];
+  let ticks = 0;
   const channels = new Set<Channel>();
   const notify = (table = 'todo_tasks') => channels.forEach(channel => channel(table));
   const visible = (task: Task, me: string) => task.owner_id === null || task.owner_id === me;
@@ -114,7 +115,8 @@ function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateRespo
         if (!member) return reply({ code: '42501', message: 'Household access is required' }, 403);
         const payload = request.postDataJSON();
         const task = tasks.find(task => task.id === payload.p_task && visible(task, me));
-        const stamp = new Date().toISOString();
+        // Follow the page's fixed clock, so "today" doesn't depend on when the tests run.
+        const stamp = new Date(now.getTime() + ++ticks * 1000).toISOString();
         if (rpc === 'todo_create_task' || rpc === 'todo_edit_task') {
           if (options.waitingForMigration) return reply({ code: 'PGRST202', message: 'Could not find the function' }, 404);
           const details = { notes: payload.p_notes, title: payload.p_title, owner_id: payload.p_personal ? me : null, due_date: payload.p_due_date, due_time: payload.p_due_time ? `${payload.p_due_time}:00` : null, repeat_days: payload.p_repeat_days };
