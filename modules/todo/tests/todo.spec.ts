@@ -4,7 +4,9 @@ import { join } from 'node:path';
 import type { Task } from '../src/model';
 
 type Channel = (table: string) => void;
+type Binding = { table: string; event: string; filter?: string; id: number };
 const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
+const ourHome = '00000000-0000-4000-8000-000000000001';
 const people = {
   alice: { id: '00000000-0000-4000-8000-000000000001', name: 'Alice Example' },
   bob: { id: '00000000-0000-4000-8000-000000000002', name: 'Bob Builder' },
@@ -35,11 +37,12 @@ async function signOut(page: Page) {
 // 10:00 on New Year's Eve in the test time zone (Europe/London).
 const now = new Date('2026-12-31T10:00:00Z');
 
-function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateResponse?: boolean } = {}) {
+function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateResponse?: boolean; householdId?: string; legacySnapshot?: boolean } = {}) {
   const tasks: Task[] = [];
   const receipts = new Set<string>();
   const spawned = new Set<string>();
   const createAttempts: string[] = [];
+  const subscriptions: Binding[][] = [];
   let ticks = 0;
   const channels = new Set<Channel>();
   const notify = (table = 'todo_tasks') => channels.forEach(channel => channel(table));
@@ -56,7 +59,7 @@ function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateRespo
     return task;
   };
   return {
-    tasks, add, createAttempts,
+    tasks, add, createAttempts, subscriptions,
     find: (title: string) => tasks.find(task => task.title === title),
     async connect(context: BrowserContext, who: Who = 'alice') {
       const me = people[who].id;
@@ -74,22 +77,29 @@ function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateRespo
       }, me);
 
       await context.routeWebSocket('wss://hub-test.invalid/**', socket => {
-        let channel: Channel | undefined;
-        socket.onClose(() => { if (channel) channels.delete(channel); });
+        const topics = new Map<string, Channel>();
+        socket.onClose(() => { for (const channel of topics.values()) channels.delete(channel); });
         socket.onMessage(message => {
           const [joinRef, ref, topic, event, payload] = JSON.parse(String(message));
           const send = (event: string, payload: object, replyRef: string | null = ref) => {
             socket.send(JSON.stringify([joinRef, replyRef, topic, event, payload]));
           };
           if (event === 'phx_join') {
-            const bindings = payload.config.postgres_changes.map((binding: object, index: number) => ({ ...binding, id: index + 1 }));
-            channel = table => {
-              const ids = bindings.filter((binding: { table: string }) => binding.table === table).map((binding: { id: number }) => binding.id);
+            const bindings: Binding[] = payload.config.postgres_changes.map((binding: object, index: number) => ({ ...binding, id: index + 1 }));
+            subscriptions.push(bindings);
+            const channel: Channel = table => {
+              const ids = bindings.filter(binding => binding.table === table && ['*', 'UPDATE'].includes(binding.event)).map(binding => binding.id);
               send('postgres_changes', { ids, data: { schema: 'public', table, type: 'UPDATE', columns: [], record: {} } }, null);
             };
+            topics.set(topic, channel);
             if (member) channels.add(channel);
             send('phx_reply', { status: 'ok', response: { postgres_changes: bindings } });
           } else if (event === 'heartbeat' || event === 'phx_leave') {
+            const channel = topics.get(topic);
+            if (event === 'phx_leave' && channel) {
+              channels.delete(channel);
+              topics.delete(topic);
+            }
             send('phx_reply', { status: 'ok', response: {} });
           }
         });
@@ -107,6 +117,7 @@ function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateRespo
           if (!member) return reply({ member: false, me, tasks: [], history: [], people: [] });
           return reply({
             member: true, me,
+            ...(options.legacySnapshot ? {} : { household_id: options.householdId ?? ourHome }),
             tasks: tasks.filter(task => !task.archived_at && visible(task, me)),
             history: tasks.filter(task => task.archived_at && visible(task, me)).sort((a, b) => b.archived_at!.localeCompare(a.archived_at!)),
             people: [people.alice, people.bob],
@@ -484,6 +495,71 @@ test('retains queued adds until the database update is ready', async ({ context,
   await page.getByRole('button', { name: 'Retry', exact: true }).click();
   await expect.poll(() => household.tasks.length).toBe(1);
   await expect(page.getByText('Up to date')).toBeVisible();
+});
+
+test('syncs a legacy offline add during the founding household rollout', async ({ context, page }) => {
+  const options = { legacySnapshot: true };
+  const household = fakeHousehold(options);
+  await household.connect(context);
+  const id = randomUUID();
+  await context.addInitScript(({ id, user }) => {
+    if (sessionStorage.getItem('legacy-todo-seeded')) return;
+    localStorage.setItem(`todo:lists:${user}`, JSON.stringify({
+      snapshot: { member: true, me: user, tasks: [], history: [], people: [] }, toggles: [],
+    }));
+    localStorage.setItem(`todo:add:${user}:${id}`, JSON.stringify({
+      id, at: '2026-12-31T09:00:00Z',
+      details: { title: 'Queue from before the update', personal: false, dueDate: null, dueTime: null, notes: null, repeatDays: null },
+    }));
+    sessionStorage.setItem('legacy-todo-seeded', 'true');
+  }, { id, user: people.alice.id });
+  await open(page);
+  await expect(row(page, 'Queue from before the update')).toBeVisible();
+  await expect.poll(() => household.tasks.map(task => task.id)).toEqual([id]);
+  await expect.poll(() => page.evaluate(({ user, id }) =>
+    localStorage.getItem(`todo:add:${user}:${id}`), { user: people.alice.id, id })).toBeNull();
+  expect(household.subscriptions.at(-1)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ table: 'todo_household', event: '*' }),
+  ]));
+  options.legacySnapshot = false;
+  await page.reload();
+  await expect(row(page, 'Queue from before the update')).toBeVisible();
+  await expect.poll(() => household.subscriptions.at(-1)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ table: 'todo_household', event: 'UPDATE', filter: `household_id=eq.${ourHome}` }),
+  ]));
+  expect(household.createAttempts).toEqual([id]);
+});
+
+test('does not replay offline adds into a different household', async ({ context, page }) => {
+  const options = { householdId: ourHome };
+  const household = fakeHousehold(options);
+  household.add('Old household chore');
+  await household.connect(context);
+  await open(page);
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.setOffline(true);
+  await page.getByPlaceholder('e.g. Take out the bins').fill('Unsynced old household chore');
+  await page.getByRole('button', { name: 'Add task' }).click();
+  await expect(row(page, 'Unsynced old household chore')).toBeVisible();
+
+  options.householdId = randomUUID();
+  household.tasks.splice(0);
+  household.add('New household chore');
+  await context.setOffline(false);
+  await expect(page.getByText('Offline changes from your previous household weren’t synced.')).toBeVisible();
+  await expect(row(page, 'New household chore')).toBeVisible();
+  await expect(row(page, 'Old household chore')).toHaveCount(0);
+  await expect(row(page, 'Unsynced old household chore')).toHaveCount(0);
+  expect(household.createAttempts).toEqual([]);
+  await expect.poll(() => household.subscriptions.at(-1)).toEqual(expect.arrayContaining([
+    expect.objectContaining({ table: 'todo_tasks', event: 'UPDATE', filter: `household_id=eq.${options.householdId}` }),
+    expect.objectContaining({ table: 'todo_household', event: 'UPDATE', filter: `household_id=eq.${options.householdId}` }),
+  ]));
+  await context.setOffline(true);
+  await page.reload();
+  await expect(row(page, 'New household chore')).toBeVisible();
+  await expect(row(page, 'Old household chore')).toHaveCount(0);
+  await expect(row(page, 'Unsynced old household chore')).toHaveCount(0);
 });
 
 test('adds a repeating task offline, retains it on reload and deduplicates a lost sync response', async ({ context, page }) => {

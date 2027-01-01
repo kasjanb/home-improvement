@@ -16,8 +16,6 @@ const PENDING_TABLES = {
   shopping_purchases: 'T2b',
   shopping_receipt_aliases: 'T2b',
   shopping_receipt_imports: 'T2b',
-  todo_tasks: 'T3',
-  todo_household: 'T3',
   meal_planner_recipes: 'T7',
 };
 
@@ -56,6 +54,17 @@ const REVIEWED_DEFINER = {
   shopping_save_item: 'Locks and writes only to the caller’s active trip',
   shopping_set_checked: 'Locks and checks items only in the caller’s active trip',
   home_bills_payers_view: 'Lists only the caller’s household payers; names only its current members',
+  todo_archive: 'Uses the household- and owner-scoped task lock',
+  todo_archive_done: 'Archives only done tasks on the chosen list in the caller’s household',
+  todo_bump_household: 'Not granted to clients; updates only the caller’s household revision',
+  todo_create_task: 'Creates in the caller’s household; retries must match household and visibility',
+  todo_delete: 'Uses the household- and owner-scoped task lock',
+  todo_edit_task: 'Uses the household- and owner-scoped task lock',
+  todo_lock_task: 'Not granted to clients; locks only tasks visible in the caller’s household',
+  todo_require_member: 'Not granted to clients; requires a live household session',
+  todo_save_task: 'Both overloads create in the caller’s household and use the scoped task lock for edits',
+  todo_set_done: 'Uses the household- and owner-scoped task lock',
+  todo_snapshot: 'Tasks, history and people are limited to the caller’s household',
 };
 
 const PENDING_DEFINER = {
@@ -65,17 +74,6 @@ const PENDING_DEFINER = {
   shopping_scan_allowance: 'T2b',
   shopping_scan_refund: 'T2b',
   shopping_scan_reserve: 'T2b',
-  todo_archive: 'T3',
-  todo_archive_done: 'T3',
-  todo_bump_household: 'T3',
-  todo_create_task: 'T3',
-  todo_delete: 'T3',
-  todo_edit_task: 'T3',
-  todo_lock_task: 'T3',
-  todo_require_member: 'T3',
-  todo_save_task: 'T3',
-  todo_set_done: 'T3',
-  todo_snapshot: 'T3',
 };
 
 // Functions that may check platform_is_admin(). It must never open household module data (plan 2.7).

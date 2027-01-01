@@ -1,41 +1,28 @@
-import { readdir, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
+import { applyMigrations, createHouseholds, migrationFiles, OUR_HOME, supabaseShell } from '../../../shared/tests/households.mjs';
 
 test('household and private tasks: visibility, crossing off, archiving, moving, deleting and notes', async () => {
   const db = new PGlite();
   try {
     const [alice, bob, outsider] = [1, 2, 3].map(n => `00000000-0000-4000-8000-00000000000${n}`);
-    await db.exec(`
-      create role anon;
-      create role authenticated;
-      create schema auth;
-      create table auth.users (id uuid primary key, raw_user_meta_data jsonb not null default '{}');
-      create function auth.uid() returns uuid language sql stable as $$
-        select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
-      $$;
-      grant usage on schema auth to authenticated;
-      create publication supabase_realtime;
-    `);
-    for (const file of ['001_shopping_list_pal.sql', '002_remove_shopping_items.sql', '003_shared_household_members.sql', '004_todo.sql', '005_todo_bump_where.sql', '006_todo_notes.sql']) {
-      await db.exec(await readFile(new URL(`../../../supabase/migrations/${file}`, import.meta.url), 'utf8'));
-    }
-    const migrations = new URL('../../../supabase/migrations/', import.meta.url);
-    const repeatMigration = (await readdir(migrations)).find(file => file.endsWith('_todo_offline_and_repeat.sql'));
-    assert.ok(repeatMigration, 'the To Do offline and repeat migration exists');
-    await db.exec(await readFile(new URL(repeatMigration, migrations), 'utf8'));
+    await supabaseShell(db);
+    await applyMigrations(db);
     // Supabase's pg-safeupdate rejects UPDATE/DELETE without WHERE on API requests; PGlite doesn't, so check the final function bodies.
-    const unsafe = (await db.query(`select proname, prosrc from pg_proc where pronamespace = 'public'::regnamespace`)).rows
+    const unsafe = (await db.query(`select proname, prosrc from pg_proc
+      where pronamespace = 'public'::regnamespace and left(proname, 5) = 'todo_'`)).rows
       .flatMap(({ proname, prosrc }) => (prosrc.match(/\b(update\s+public\.\w+\s+set|delete\s+from)\b[^;]*/gi) ?? [])
         .filter(statement => !/\bwhere\b/i.test(statement)).map(statement => `${proname}: ${statement.trim()}`));
     assert.deepEqual(unsafe, []);
-    await db.query(`insert into auth.users values ($1, '{"full_name": "Alice Example"}'), ($2, '{"name": "Bob"}'), ($3, '{}')`, [alice, bob, outsider]);
-    await db.query('insert into public.household_members values ($1), ($2)', [alice, bob]);
+    await db.query(`insert into auth.users (id, raw_user_meta_data)
+      values ($1, '{"full_name": "Alice Example"}'), ($2, '{"name": "Bob"}'), ($3, '{}')`, [alice, bob, outsider]);
+    await db.query('insert into public.household_members (user_id, household_id) values ($1, $3), ($2, $3)', [alice, bob, OUR_HOME]);
+    await db.query('insert into auth.sessions (id, user_id) values ($1, $1), ($2, $2), ($3, $3)', [alice, bob, outsider]);
     const as = async id => {
       await db.exec('reset role; set role authenticated;');
-      await db.query("select set_config('request.jwt.claim.sub', $1, false)", [id]);
+      await db.query("select set_config('request.jwt.claims', $1, false)", [JSON.stringify({ sub: id, session_id: id })]);
     };
     const snapshot = async () => (await db.query('select public.todo_snapshot() as data')).rows[0].data;
     const save = async (task, personal, title, date = null, time = null) =>
@@ -50,8 +37,8 @@ test('household and private tasks: visibility, crossing off, archiving, moving, 
     let mine = await snapshot();
     assert.equal(mine.member, true);
     assert.equal(mine.me, alice);
-    assert.deepEqual(mine.tasks.map(task => [task.title, task.owner_id, task.due_date, task.due_time]),
-      [['Take out the bins', null, '2026-12-31', '19:30:00'], ['Buy a birthday gift', alice, null, null]]);
+    assert.deepEqual(mine.tasks.map(task => [task.title, task.owner_id, task.due_date, task.due_time, task.household_id]),
+      [['Take out the bins', null, '2026-12-31', '19:30:00', OUR_HOME], ['Buy a birthday gift', alice, null, null, OUR_HOME]]);
     assert.deepEqual(mine.people.map(person => person.name).sort(), ['Alice Example', 'Bob']);
 
     await as(bob);
@@ -62,7 +49,7 @@ test('household and private tasks: visibility, crossing off, archiving, moving, 
       await assert.rejects(db.query(`select public.${call}`, [gift]), { code: 'TD001' });
     }
     await assert.rejects(save(gift, false, 'Stolen'), { code: 'TD001' });
-    await assert.rejects(db.query('update public.todo_tasks set title = $1', ['x']), { code: '42501' });
+    await assert.rejects(db.query('update public.todo_tasks set title = $1 where id = $2', ['x', bins]), { code: '42501' });
     await assert.rejects(db.query('select public.todo_lock_task($1)', [bins]), { code: '42501' });
 
     await assert.rejects(db.query('select public.todo_archive($1)', [bins]), { code: 'TD004' });
@@ -182,5 +169,121 @@ test('household and private tasks: visibility, crossing off, archiving, moving, 
     await assert.rejects(snapshot(), { code: '42501' });
   } finally {
     await db.close();
+  }
+});
+
+test('migration keeps existing tasks, history and the revision in Our home', async () => {
+  const db = new PGlite();
+  try {
+    const file = (await migrationFiles()).find(name => name.endsWith('_todo_households.sql'));
+    assert.ok(file, 'the To Do households migration exists');
+    const version = Number(file.slice(0, 3));
+    await supabaseShell(db);
+    await applyMigrations(db, { before: version });
+    await db.exec(`
+      insert into public.todo_tasks (title, due_date, repeat_days, notes, done_at, archived_at)
+        values ('Current chore', '2026-12-31', 7, 'Keep my schedule', null, null),
+          ('Old chore', null, null, 'Keep my history', now(), now());
+      update public.todo_household set revision = 9 where singleton;
+    `);
+    const { rows: before } = await db.query('select * from public.todo_tasks order by id');
+    await applyMigrations(db, { from: version });
+    const { rows: after } = await db.query('select * from public.todo_tasks order by id');
+    assert.deepEqual(after, before.map(task => ({ ...task, household_id: OUR_HOME })));
+    assert.deepEqual((await db.query('select * from public.todo_household')).rows, [{ household_id: OUR_HOME, revision: 9 }]);
+  } finally {
+    await db.close();
+  }
+});
+
+test('two households isolate To Do lists, people, mutations, recurring tasks and revisions', async () => {
+  const h = await createHouseholds();
+  try {
+    const { users, A, B, one, sql, admin } = h;
+    const rpc = (user, body, params) => one(user, `select public.${body} as result`, params).then(row => row.result);
+    const snapshot = user => rpc(user, 'todo_snapshot()');
+    const revision = user => sql(user, 'select household_id, revision from public.todo_household');
+    const save = (user, title, personal = false) => rpc(user, 'todo_save_task(null, $1, $2, null, null)', [personal, title]);
+    const done = (user, id) => rpc(user, 'todo_set_done($1, true, null)', [id]);
+    const create = (user, id, title) => rpc(user, "todo_create_task($1, false, $2, '2027-01-01', '10:00', 'Schedule note', 7::smallint, null)", [id, title]);
+    await admin('insert into public.user_profiles (user_id, preferred_name) values ($1, $2), ($3, $4)',
+      [users.a1, 'Alice Preferred', users.b1, 'Beth Preferred']);
+
+    const aTask = await save('a1', 'A active');
+    const aDone = await save('a2', 'A awaiting archive');
+    const aArchived = await save('a1', 'A history');
+    const bPrivate = await save('b1', 'B private', true);
+    const bDone = await save('b1', 'B awaiting archive');
+    const bOpen = await rpc('b2', "todo_save_task(null, false, 'B open', null, null, 'B note')");
+    await done('a2', aDone);
+    await done('a1', aArchived);
+    await rpc('a1', 'todo_archive($1)', [aArchived]);
+    await done('b1', bDone);
+    await done('b1', bPrivate);
+
+    const aBefore = await snapshot('a1');
+    const bBefore = await snapshot('b2');
+    assert.equal(aBefore.household_id, A);
+    assert.equal(bBefore.household_id, B);
+    assert.deepEqual(aBefore.people.sort((a, b) => a.name.localeCompare(b.name)),
+      [{ id: users.a2, name: 'Adam A' }, { id: users.a1, name: 'Alice Preferred' }]);
+    assert.deepEqual(bBefore.people.sort((a, b) => a.name.localeCompare(b.name)),
+      [{ id: users.b2, name: 'Ben B' }, { id: users.b1, name: 'Beth Preferred' }]);
+    assert.deepEqual(h.leaks(aBefore, [B, bDone, bOpen, bPrivate, 'B note', 'Beth Preferred', users.b1, users.b2]), []);
+    assert.deepEqual(h.leaks(bBefore, [A, aTask, aDone, aArchived, bPrivate, 'A history', 'Alice Preferred', users.a1, users.a2]), []);
+    assert.deepEqual(await sql('b2', 'select id from public.todo_tasks where household_id = $1 or id = $2', [A, bPrivate]), []);
+
+    for (const body of [
+      'todo_archive($1)', 'todo_delete($1)', 'todo_set_done($1, true, null)',
+      "todo_save_task($1, true, 'Not yours', null, null)",
+      "todo_save_task($1, true, 'Not yours', null, null, 'Not yours')",
+      "todo_edit_task($1, true, 'Not yours', null, null, null, null)",
+    ]) {
+      await assert.rejects(rpc('b1', body, [aTask]), { code: 'TD001' });
+      await assert.rejects(rpc('a1', body, [bOpen]), { code: 'TD001' });
+    }
+    await assert.rejects(sql('b1', "insert into public.todo_tasks (household_id, title) values ($1, 'Forged')", [A]), { code: '42501' });
+    await assert.rejects(sql('b1', 'update public.todo_tasks set household_id = $1 where id = $2', [A, bOpen]), { code: '42501' });
+    await assert.rejects(rpc('b1', 'todo_bump_household()'), { code: '42501' });
+    await assert.rejects(rpc('b1', 'household_seed_todo($1)', [A]), { code: '42501' });
+    await assert.rejects(create('b1', aTask, 'Already used ID'), { code: '23505' });
+
+    assert.equal(await rpc('b2', 'todo_archive_done(false)'), 1);
+    assert.deepEqual((await snapshot('b1')).history.map(task => task.id), [bDone]);
+    assert.deepEqual((await snapshot('b1')).tasks.map(task => task.id).sort(), [bPrivate, bOpen].sort());
+    assert.equal(await rpc('b1', 'todo_archive_done(true)'), 1);
+    assert.deepEqual((await snapshot('b2')).history.map(task => task.id), [bDone]);
+    assert.deepEqual((await snapshot('a1')).tasks, aBefore.tasks);
+    assert.deepEqual((await snapshot('a1')).history, aBefore.history);
+
+    await rpc('b2', "todo_edit_task($1, true, 'B open', null, null, 'B note', null)", [bOpen]);
+    assert.deepEqual(await revision('a2'), [{ household_id: A, revision: 0 }]);
+    assert.deepEqual(await revision('b1'), [{ household_id: B, revision: 1 }]);
+    await rpc('a1', 'todo_delete($1)', [aTask]);
+    await rpc('b2', 'todo_delete($1)', [bDone]);
+    await admin('select public.household_seed($1)', [B]);
+    assert.deepEqual(await revision('a2'), [{ household_id: A, revision: 1 }]);
+    assert.deepEqual(await revision('b1'), [{ household_id: B, revision: 2 }]);
+
+    const recurring = randomUUID();
+    const original = await create('b1', recurring, 'B recurring');
+    assert.equal(original.household_id, B);
+    await done('b2', recurring);
+    assert.equal((await create('b1', recurring, 'Retry')).title, 'B recurring');
+    const successor = (await snapshot('b2')).tasks.find(task => task.title === 'B recurring' && !task.done_at);
+    assert.deepEqual([successor.household_id, successor.due_date, successor.notes], [B, '2027-01-08', 'Schedule note']);
+    assert.deepEqual(h.leaks(await snapshot('a1'), [recurring, successor.id, successor.title]), []);
+
+    await admin('update public.household_members set household_id = $1 where user_id = $2', [A, users.b1]);
+    assert.equal(await create('b1', recurring, 'Old household retry'), null);
+    await h.expireSession('b2');
+    await admin('update public.households set disabled_at = now() where id = $1', [A]);
+    for (const user of ['a1', 'b2', 'outsider']) {
+      assert.deepEqual(await snapshot(user), { member: false, me: users[user], tasks: [], history: [], people: [] });
+      assert.deepEqual(await revision(user), []);
+      await assert.rejects(rpc(user, 'todo_archive_done(false)'), { code: '42501' });
+    }
+  } finally {
+    await h.close();
   }
 });

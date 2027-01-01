@@ -36,6 +36,7 @@ export interface Person {
 export interface Snapshot {
   member: boolean;
   me: string | null;
+  household_id?: string;
   tasks: Task[];
   history: Task[];
   people: Person[];

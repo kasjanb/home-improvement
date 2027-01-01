@@ -6,10 +6,23 @@ type Toggle = { task: string; done: boolean; at: string };
 type Cache = { snapshot: Snapshot; toggles: Toggle[] };
 type Addition = { id: string; at: string; details: TaskDetails };
 const accountKey = 'todo:last-account';
-const cacheKey = (user: string) => `todo:lists:${user}`;
-const addPrefix = (user: string) => `todo:add:${user}:`;
-const addKey = (user: string, id: string) => `${addPrefix(user)}${id}`;
-const additionKeys = (user: string) => Object.keys(localStorage).filter(key => key.startsWith(addPrefix(user)));
+// Unscoped caches and snapshots predate multi-household access and belong to Our home.
+const ourHome = '00000000-0000-4000-8000-000000000001';
+const householdKey = (user: string) => `todo:household:${user}`;
+const cachedHousehold = (user: string) => localStorage.getItem(householdKey(user)) ?? ourHome;
+const legacyCacheKey = (user: string) => `todo:lists:${user}`;
+const cacheKey = (user: string, household: string) => `${legacyCacheKey(user)}:${household}`;
+const legacyAddPrefix = (user: string) => `todo:add:${user}:`;
+const addPrefix = (user: string, household: string) => `${legacyAddPrefix(user)}${household}:`;
+const addKey = (user: string, household: string, id: string) => `${addPrefix(user, household)}${id}`;
+function additionKeys(user: string, household: string) {
+  const legacy = legacyAddPrefix(user);
+  const scoped = addPrefix(user, household);
+  return Object.keys(localStorage).filter(key =>
+    key.startsWith(scoped) || (household === ourHome && key.startsWith(legacy) && !key.slice(legacy.length).includes(':')));
+}
+const readCache = (user: string, household: string) => localStorage.getItem(cacheKey(user, household))
+  ?? (household === ourHome ? localStorage.getItem(legacyCacheKey(user)) : null);
 
 export function cachedAccount() {
   try {
@@ -22,9 +35,10 @@ export function cachedAccount() {
 
 export function pendingOffline(user: string) {
   try {
-    const raw = localStorage.getItem(cacheKey(user));
+    const household = cachedHousehold(user);
+    const raw = readCache(user, household);
     const toggles = raw ? (JSON.parse(raw) as Partial<Cache>).toggles : undefined;
-    return additionKeys(user).length + (Array.isArray(toggles) ? toggles.length : 0);
+    return additionKeys(user, household).length + (Array.isArray(toggles) ? toggles.length : 0);
   } catch (error) {
     console.error('Reading offline to-do changes failed', error);
     return 0;
@@ -33,8 +47,11 @@ export function pendingOffline(user: string) {
 
 export function forgetOffline(user: string, notice?: (message: string) => void) {
   try {
-    localStorage.removeItem(cacheKey(user));
-    for (const key of additionKeys(user)) localStorage.removeItem(key);
+    localStorage.removeItem(householdKey(user));
+    localStorage.removeItem(legacyCacheKey(user));
+    for (const key of Object.keys(localStorage)) {
+      if (key.startsWith(`${legacyCacheKey(user)}:`) || key.startsWith(legacyAddPrefix(user))) localStorage.removeItem(key);
+    }
     if (localStorage.getItem(accountKey) === user) localStorage.removeItem(accountKey);
   } catch (error) {
     notice?.('Couldn’t clear saved to-do data from this device.');
@@ -50,7 +67,9 @@ export class TodoSync {
   problem = '';
   private readonly queue = new Map<string, Toggle>();
   private readonly additions = new Map<string, Addition>();
+  private household = ourHome;
   private channel?: RealtimeChannel;
+  private channelHousehold?: string;
   private closed = false;
   private run?: Promise<void>;
   private dirty = false;
@@ -65,13 +84,14 @@ export class TodoSync {
   ) {
     this.api = backend(client);
     try {
-      const raw = localStorage.getItem(cacheKey(user));
+      this.household = cachedHousehold(user);
+      const raw = readCache(user, this.household);
       if (raw) {
         const { snapshot, toggles } = JSON.parse(raw) as Cache;
         if (snapshot?.member && Array.isArray(snapshot.tasks) && Array.isArray(toggles)) {
           this.snapshot = snapshot;
           for (const toggle of toggles) this.queue.set(toggle.task, toggle);
-          for (const key of additionKeys(user)) {
+          for (const key of additionKeys(user, this.household)) {
             const value = localStorage.getItem(key);
             if (!value) continue;
             const addition = JSON.parse(value) as Addition;
@@ -115,18 +135,46 @@ export class TodoSync {
   authenticate() {
     if (this.closed) return;
     this.authenticated = true;
-    if (!this.channel) {
-      this.channel = this.client.channel(`todo-${this.user}`)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'todo_tasks' }, () => void this.refresh())
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'todo_household' }, () => void this.refresh())
-        .subscribe(status => {
-          if (this.closed) return;
-          this.live = status === 'SUBSCRIBED' && navigator.onLine;
-          this.changed();
-          void this.refresh();
-        });
-    }
     void this.refresh();
+  }
+
+  private subscribe(household?: string) {
+    if (this.channel && this.channelHousehold === household) return;
+    this.unsubscribe();
+    const task = { schema: 'public', table: 'todo_tasks' };
+    const revision = { schema: 'public', table: 'todo_household' };
+    const channel = this.client.channel(`todo-${this.user}-${household ?? 'legacy'}`);
+    const refresh = () => {
+      // Don't immediately replay a failed write because its own Realtime event arrived.
+      if (this.channel === channel && this.ready) void this.refresh();
+    };
+    if (household) {
+      const filter = `household_id=eq.${household}`;
+      channel.on('postgres_changes', { ...task, event: 'INSERT', filter }, refresh)
+        .on('postgres_changes', { ...task, event: 'UPDATE', filter }, refresh)
+        // Supabase can't filter DELETEs; these carry only the task's UUID.
+        .on('postgres_changes', { ...task, event: 'DELETE' }, refresh)
+        .on('postgres_changes', { ...revision, event: 'UPDATE', filter }, refresh);
+    } else {
+      // Pages can deploy before the database migration adds household_id.
+      channel.on('postgres_changes', { ...task, event: '*' }, refresh)
+        .on('postgres_changes', { ...revision, event: '*' }, refresh);
+    }
+    this.channel = channel;
+    this.channelHousehold = household;
+    channel.subscribe(status => {
+      if (this.closed || this.channel !== channel) return;
+      this.live = status === 'SUBSCRIBED' && navigator.onLine;
+      this.changed();
+      refresh();
+    });
+  }
+
+  private unsubscribe() {
+    const channel = this.channel;
+    this.channel = undefined;
+    this.live = false;
+    if (channel) void this.client.removeChannel(channel);
   }
 
   private online = () => { void this.refresh(); };
@@ -144,8 +192,10 @@ export class TodoSync {
     if (!this.snapshot?.member) return false;
     try {
       const state: Cache = { snapshot: this.snapshot, toggles: [...this.queue.values()] };
-      localStorage.setItem(cacheKey(this.user), JSON.stringify(state));
+      localStorage.setItem(cacheKey(this.user, this.household), JSON.stringify(state));
+      localStorage.setItem(householdKey(this.user), this.household);
       localStorage.setItem(accountKey, this.user);
+      if (this.household === ourHome) localStorage.removeItem(legacyCacheKey(this.user));
       return true;
     } catch (error) {
       this.notice('This browser couldn’t save your lists for offline use.');
@@ -163,7 +213,7 @@ export class TodoSync {
     }
     const addition = { id: crypto.randomUUID(), at: new Date().toISOString(), details };
     try {
-      localStorage.setItem(addKey(this.user, addition.id), JSON.stringify(addition));
+      localStorage.setItem(addKey(this.user, this.household, addition.id), JSON.stringify(addition));
     } catch (error) {
       this.notice('The task wasn’t added because it couldn’t be saved on this device.');
       console.error('Queuing a to-do task failed', error);
@@ -231,12 +281,22 @@ export class TodoSync {
       this.problem = '';
       this.snapshot = snapshot;
       if (!snapshot.member) {
+        this.unsubscribe();
         this.queue.clear();
         this.additions.clear();
         forgetOffline(this.user, this.notice);
         this.changed();
         return;
       }
+      const household = snapshot.household_id ?? ourHome;
+      if (household !== this.household) {
+        if (this.pending) this.notice('Offline changes from your previous household weren’t synced.');
+        this.queue.clear();
+        this.additions.clear();
+        forgetOffline(this.user, this.notice);
+        this.household = household;
+      }
+      this.subscribe(snapshot.household_id);
       let discarded = false;
       for (const [id] of this.queue) {
         if (!this.additions.has(id) && !snapshot.tasks.some(task => task.id === id)) {
@@ -254,7 +314,8 @@ export class TodoSync {
         if (task && !this.snapshot.tasks.some(entry => entry.id === task.id)) this.snapshot.tasks.push(task);
         // Save the acknowledged row before removing the receipt needed to replay the add.
         if (!this.persist()) throw new Error('Could not cache the synced task');
-        localStorage.removeItem(addKey(this.user, next.id));
+        localStorage.removeItem(addKey(this.user, this.household, next.id));
+        if (this.household === ourHome) localStorage.removeItem(`${legacyAddPrefix(this.user)}${next.id}`);
         this.additions.delete(next.id);
         this.dirty = true;
         this.changed();
@@ -304,7 +365,7 @@ export class TodoSync {
     window.removeEventListener('online', this.online);
     window.removeEventListener('offline', this.offline);
     document.removeEventListener('visibilitychange', this.visible);
-    if (this.channel) void this.client.removeChannel(this.channel);
+    this.unsubscribe();
     if (clear) forgetOffline(this.user, this.notice);
   }
 }

@@ -2,7 +2,7 @@
 
 [Review list](REVIEW.md) · [Home Hub guide](../../README.md)
 
-A [Home Hub](../../README.md) module for household to-dos. **Household** is one list everyone approved can see and tick off. **Mine** is your own private list; nobody else can see it.
+A [Home Hub](../../README.md) module for household to-dos. **Household** is one list only members of your household can see and tick off. **Mine** is your own private list; nobody else can see it.
 
 - **Add** a task with an optional due date and time. On Household it goes to the shared list; on Mine it stays private.
 - **Notes** (optional, up to 2,000 characters) hold details such as a phone number or an address. Add them with **Add notes** or in **Edit**. They show under the task title, two lines at a time with **Show more**, and in History. Phone numbers open the dialler, address lines open Maps (Apple Maps on iPhone and iPad, Google Maps elsewhere), and web links and email addresses open too. Notes on Mine tasks are private like the task.
@@ -37,8 +37,11 @@ These migrations apply automatically, in order, when they're merged to `main` (s
 2. [005 — Fix moving and deleting household tasks](../../supabase/migrations/005_todo_bump_where.sql)
 3. [006 — Task notes](../../supabase/migrations/006_todo_notes.sql)
 4. [017 — Offline additions and repeating tasks](../../supabase/migrations/017_todo_offline_and_repeat.sql)
+5. [Household isolation](../../supabase/migrations/023_todo_households.sql), after the households foundation.
 
-Names next to crossed-off tasks come from each person's Google profile.
+Names next to crossed-off tasks use each household member's preferred name, falling back to their Google profile.
+Saved lists and queued changes belong to the current account and household. When To Do confirms you joined a different household, it clears the old lists and does not send their queued changes to the new household.
+Realtime task deletes cannot be filtered by household in Supabase; those events carry only a task UUID and trigger a refresh of the caller's own lists.
 
 ## Develop locally
 
