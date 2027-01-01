@@ -3,7 +3,11 @@ import { join } from 'node:path';
 import type { Contact } from '../src/model';
 
 const user = '00000000-0000-4000-8000-000000000001';
-const cacheKey = `contacts-trades:directory:${user}`;
+const ourHome = '00000000-0000-4000-8000-000000000001';
+const otherHome = '00000000-0000-4000-8000-0000000000b2';
+const legacyKey = `contacts-trades:directory:${user}`;
+const cacheKey = (household: string) => `${legacyKey}:${household}`;
+const pointerKey = `contacts-trades:household:${user}`;
 const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 const defaults = { role: '', phone: '', email: '', address: '', website: '', notes: '' };
 const fixtures: Contact[] = [
@@ -15,7 +19,7 @@ const fixtures: Contact[] = [
 ];
 
 async function backend(context: BrowserContext, starting: Contact[] = fixtures) {
-  const state = { contacts: structuredClone(starting), schemaReady: true, approved: true };
+  const state = { contacts: structuredClone(starting), schemaReady: true, approved: true, household: ourHome };
   const authUser = { id: user, email: 'directory@example.com', aud: 'authenticated', user_metadata: {}, app_metadata: {} };
   const expires = Math.floor(Date.now() / 1000) + 86400 * 365 * 5;
   const claims = Buffer.from(JSON.stringify({ exp: expires, sub: user, session_id: user, role: 'authenticated' })).toString('base64url');
@@ -37,6 +41,7 @@ async function backend(context: BrowserContext, starting: Contact[] = fixtures) 
     if (url.pathname === '/auth/v1/user') return reply(authUser);
     if (url.pathname.endsWith('/household_session')) return reply({ member: state.approved, remaining_ms: 28_800_000 });
     if (url.pathname.endsWith('/household_is_member')) return reply(state.approved);
+    if (url.pathname.endsWith('/current_household_id')) return reply(state.approved ? state.household : null);
     if (url.pathname.endsWith('/contacts_trades_contacts')) {
       if (!state.schemaReady) return reply({ code: 'PGRST205', message: 'Table not found' }, 404);
       if (method === 'GET') return reply(state.contacts);
@@ -147,7 +152,7 @@ test('reopens offline with read-only contacts and clears them on sign-out', asyn
   await page.getByRole('button', { name: 'Open menu' }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page.getByRole('button', { name: 'Continue with Google' })).toBeVisible();
-  await expect.poll(() => page.evaluate(key => localStorage.getItem(key), cacheKey)).toBeNull();
+  await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter(key => key.startsWith('contacts-trades:')))).toEqual([]);
 });
 
 test('distinguishes a missing migration from access that was revoked', async ({ context, page }) => {
@@ -166,4 +171,34 @@ test('distinguishes a missing migration from access that was revoked', async ({ 
   await context.setOffline(true);
   await page.reload();
   await expect(page.getByText(/Couldn’t verify your sign-in/)).toBeVisible();
+});
+
+test('keeps each household’s saved directory apart and moves the pre-household copy', async ({ context, page }) => {
+  const state = await backend(context);
+  await context.addInitScript(([legacy, saved]) => {
+    if (!localStorage.getItem('contacts-legacy-seeded')) {
+      localStorage.setItem('contacts-legacy-seeded', '1');
+      localStorage.setItem(legacy, saved);
+    }
+  }, [legacyKey, JSON.stringify([fixtures[2]])]);
+  const stored = () => page.evaluate(() => Object.fromEntries(Object.keys(localStorage)
+    .filter(key => key.startsWith('contacts-trades:')).map(key => [key, localStorage.getItem(key)])));
+
+  await page.goto('./#/contacts-trades');
+  await expect(page.getByRole('heading', { name: 'Cedar Lane Surgery' })).toBeVisible();
+  await expect.poll(stored).toEqual({ [cacheKey(ourHome)]: JSON.stringify(fixtures), [pointerKey]: ourHome });
+
+  state.household = otherHome;
+  state.contacts = [fixtures[1]];
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await expect(page.getByRole('heading', { name: 'Cedar Lane Surgery' })).toHaveCount(0);
+  await expect(page.getByRole('heading', { name: 'Northstar HR' })).toBeVisible();
+  await expect.poll(stored).toEqual({ [cacheKey(otherHome)]: JSON.stringify([fixtures[1]]), [pointerKey]: otherHome });
+
+  await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+  await context.setOffline(true);
+  await page.reload();
+  await expect(page.getByText(/Offline · Showing saved contacts/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Northstar HR' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cedar Lane Surgery' })).toHaveCount(0);
 });

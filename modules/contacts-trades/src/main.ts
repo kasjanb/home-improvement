@@ -100,7 +100,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       render();
     }
     try {
-      const contacts = await loadContacts(client);
+      const { household, contacts } = await loadContacts(client);
       if (!mounted || request !== revision) return;
       if (!online()) return void refresh();
       snapshot = contacts;
@@ -108,7 +108,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       status('');
       render();
       try {
-        saveOffline(user, contacts);
+        saveOffline(user, household, contacts);
       } catch (error) {
         handleStorageError(error);
       }

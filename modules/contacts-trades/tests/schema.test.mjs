@@ -66,3 +66,63 @@ test('approved members share contacts; other accounts cannot read or change them
     await db.close();
   }
 });
+
+test('each household sees and changes only its own contacts', async () => {
+  const { createHouseholds, leaks } = await import('../../../shared/tests/households.mjs');
+  const h = await createHouseholds();
+  try {
+    const { A, B } = h;
+    const add = (user, name, extra = '') => h.one(user,
+      `insert into public.contacts_trades_contacts (name, category, notes${extra ? ', household_id' : ''})
+       values ($1, 'Trades', 'private'${extra ? ', $2' : ''}) returning id, household_id`, extra ? [name, extra] : [name]);
+    const list = user => h.sql(user, 'select id, name, notes, household_id from public.contacts_trades_contacts order by name');
+
+    const ours = await add('a1', 'Our plumber');
+    assert.equal(ours.household_id, A);
+    const theirs = await add('b2', 'Their electrician');
+    assert.equal(theirs.household_id, B);
+
+    for (const user of ['b1', 'b2']) {
+      const rows = await list(user);
+      assert.deepEqual(rows.map(row => row.id), [theirs.id]);
+      assert.deepEqual(leaks(rows, [ours.id, 'Our plumber', A]), []);
+      assert.deepEqual(await h.sql(user, "update public.contacts_trades_contacts set notes = 'tampered' where id = $1 returning id", [ours.id]), []);
+      assert.deepEqual(await h.sql(user, 'delete from public.contacts_trades_contacts where id = $1 returning id', [ours.id]), []);
+    }
+    // Forged or moved rows are rejected.
+    await assert.rejects(add('b1', 'Forged', A), { code: '42501' });
+    await assert.rejects(h.sql('b1', 'update public.contacts_trades_contacts set household_id = $2 where id = $1', [theirs.id, A]),
+      { code: '42501' });
+    // The platform admin, an outsider and an expired session get nothing of B's.
+    for (const user of ['a1', 'a2']) assert.deepEqual((await list(user)).map(row => row.id), [ours.id]);
+    assert.deepEqual(await list('outsider'), []);
+    await assert.rejects(add('outsider', 'Nobody'));
+    await h.expireSession('b1');
+    assert.deepEqual(await list('b1'), []);
+    await assert.rejects(add('b1', 'Expired'));
+
+    assert.deepEqual(await h.admin('select id, notes, household_id from public.contacts_trades_contacts order by name'), [
+      { id: ours.id, notes: 'private', household_id: A },
+      { id: theirs.id, notes: 'private', household_id: B },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+test('existing contacts move to "Our home" unchanged', async () => {
+  const { OUR_HOME, applyMigrations, supabaseShell } = await import('../../../shared/tests/households.mjs');
+  const db = new PGlite();
+  try {
+    await supabaseShell(db);
+    await applyMigrations(db, { before: 23 });
+    await db.exec(`insert into public.contacts_trades_contacts (name, category, phone)
+      values ('Dave', 'Trades', '07700 900123'), ('Surgery', 'Health', '')`);
+    const before = (await db.query('select * from public.contacts_trades_contacts order by name')).rows;
+    await applyMigrations(db, { from: 23 });
+    const after = (await db.query('select * from public.contacts_trades_contacts order by name')).rows;
+    assert.deepEqual(after, before.map(row => ({ ...row, household_id: OUR_HOME })));
+  } finally {
+    await db.close();
+  }
+});

@@ -12,9 +12,9 @@ export class ContactsError extends Error {
 }
 
 export async function loadContacts(client: SupabaseClient) {
-  const { data: approved, error: approvalError } = await client.rpc('household_is_member');
+  const { data: household, error: approvalError } = await client.rpc('current_household_id');
   if (approvalError) throw new ContactsError(approvalError.message, approvalError.code);
-  if (approved !== true) throw new ContactsError('Household approval required', 'unapproved');
+  if (typeof household !== 'string' || !household) throw new ContactsError('Household approval required', 'unapproved');
 
   const contacts: Contact[] = [];
   for (let offset = 0; ; offset += pageSize) {
@@ -22,7 +22,7 @@ export async function loadContacts(client: SupabaseClient) {
       .range(offset, offset + pageSize - 1).returns<Contact[]>();
     if (error) throw new ContactsError(error.message, error.code);
     contacts.push(...data);
-    if (data.length < pageSize) return contacts;
+    if (data.length < pageSize) return { household, contacts };
   }
 }
 

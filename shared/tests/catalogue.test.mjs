@@ -21,8 +21,6 @@ const PENDING_TABLES = {
   home_bills_payers: 'T4',
   home_bills_categories: 'T4',
   home_bills_bills: 'T4',
-  contacts_trades_contacts: 'T5',
-  important_dates: 'T6',
   meal_planner_recipes: 'T7',
 };
 

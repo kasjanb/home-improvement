@@ -62,3 +62,60 @@ test('only approved household members can share valid dates', async () => {
     await db.close();
   }
 });
+
+test('each household sees and changes only its own dates', async () => {
+  const { createHouseholds, leaks } = await import('../../../shared/tests/households.mjs');
+  const h = await createHouseholds();
+  try {
+    const { A, B } = h;
+    const add = (user, label, household) => h.one(user,
+      `insert into public.important_dates (label, kind, month, day${household ? ', household_id' : ''})
+       values ($1, 'Birthday', 5, 4${household ? ', $2' : ''}) returning id, household_id`, household ? [label, household] : [label]);
+    const list = user => h.sql(user, 'select id, label, household_id from public.important_dates order by label');
+
+    const ours = await add('a2', 'Gran');
+    assert.equal(ours.household_id, A);
+    const theirs = await add('b1', 'Uncle Bob');
+    assert.equal(theirs.household_id, B);
+
+    for (const user of ['b1', 'b2']) {
+      const rows = await list(user);
+      assert.deepEqual(rows.map(row => row.id), [theirs.id]);
+      assert.deepEqual(leaks(rows, [ours.id, 'Gran', A]), []);
+      assert.deepEqual(await h.sql(user, "update public.important_dates set label = 'Changed' where id = $1 returning id", [ours.id]), []);
+      assert.deepEqual(await h.sql(user, 'delete from public.important_dates where id = $1 returning id', [ours.id]), []);
+    }
+    await assert.rejects(add('b2', 'Forged', A), { code: '42501' });
+    await assert.rejects(h.sql('b2', 'update public.important_dates set household_id = $2 where id = $1', [theirs.id, A]),
+      { code: '42501' });
+    for (const user of ['a1', 'a2']) assert.deepEqual((await list(user)).map(row => row.id), [ours.id]);
+    assert.deepEqual(await list('outsider'), []);
+    await assert.rejects(add('outsider', 'Nobody'));
+    await h.expireSession('b2');
+    assert.deepEqual(await list('b2'), []);
+
+    assert.deepEqual(await h.admin('select id, label, household_id from public.important_dates order by label'), [
+      { id: ours.id, label: 'Gran', household_id: A },
+      { id: theirs.id, label: 'Uncle Bob', household_id: B },
+    ]);
+  } finally {
+    await h.close();
+  }
+});
+
+test('existing dates move to "Our home" unchanged', async () => {
+  const { OUR_HOME, applyMigrations, supabaseShell } = await import('../../../shared/tests/households.mjs');
+  const db = new PGlite();
+  try {
+    await supabaseShell(db);
+    await applyMigrations(db, { before: 23 });
+    await db.exec(`insert into public.important_dates (label, kind, month, day, original_year)
+      values ('Alex', 'Birthday', 2, 29, 2000), ('Wedding', 'Anniversary', 6, 1, null)`);
+    const before = (await db.query('select * from public.important_dates order by label')).rows;
+    await applyMigrations(db, { from: 23 });
+    const after = (await db.query('select * from public.important_dates order by label')).rows;
+    assert.deepEqual(after, before.map(row => ({ ...row, household_id: OUR_HOME })));
+  } finally {
+    await db.close();
+  }
+});
