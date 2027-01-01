@@ -68,6 +68,18 @@ const REVIEWED_DEFINER = {
   todo_snapshot: 'Tasks, history and people are limited to the caller’s household',
   meal_planner_delete_recipe: 'Soft-deletes only a recipe the caller’s household added',
   meal_planner_recipe_credits: 'Shared recipes with their adding household’s name only',
+  live_user_id: 'Not granted to clients; returns only the caller’s own ID',
+  profile_set_preferred_name: 'Changes only the caller’s own preferred name',
+  invite_preview: 'Returns only an invite’s kind and household name, for a valid code; rate limited',
+  household_redeem_member_invite: 'Joins the household named by a valid code; rate limited',
+  household_create_from_owner_invite: 'Creates a new household from a valid owner code; rate limited',
+  household_rename: 'Owner only, of the caller’s current household',
+  household_create_member_invite: 'Owner only, for the caller’s current household',
+  household_list_invites: 'Owner only, the caller’s current household’s invites, never codes',
+  household_revoke_invite: 'Owner only, filtered by the caller’s current household',
+  household_set_role: 'Owner only, filtered by the caller’s current household',
+  household_remove_member: 'Owner only, filtered by the caller’s current household',
+  household_leave: 'Removes only the caller from their current household',
 };
 
 const PENDING_DEFINER = {
@@ -80,10 +92,14 @@ const PENDING_DEFINER = {
 };
 
 // Functions that may check platform_is_admin(). It must never open household module data (plan 2.7).
-// Recipes are shared by design, so the recipe admin RPCs open no household's data.
+// Recipes are shared by design, so the recipe admin RPCs open no household's data. platform_require_admin() wraps
+// platform_is_admin(), so the same rule applies to it.
 const PLATFORM_RPCS = new Set([
-  'platform_is_admin',
+  'platform_is_admin', 'platform_require_admin',
   'platform_recipes', 'platform_update_recipe', 'platform_delete_recipe', 'platform_restore_recipe', 'platform_purge_recipes',
+  'household_context', 'platform_create_owner_invite', 'platform_list_invites', 'platform_revoke_invite', 'platform_households',
+  'platform_set_household_disabled', 'platform_set_household_scans', 'platform_remove_member', 'platform_get_settings',
+  'platform_update_settings', 'platform_audit_log',
 ]);
 
 // Direct table writes clients may make, all under RLS. Anything else goes through RPCs.
@@ -151,8 +167,8 @@ test('catalogue guard: every table, function and grant is household-scoped or re
       if (PENDING_DEFINER[fn.name] && fn.body.includes('current_household_id')) {
         problems.push(`${fn.name}: now uses current_household_id(); move it from PENDING_DEFINER (${PENDING_DEFINER[fn.name]}) to REVIEWED_DEFINER`);
       }
-      if (fn.name !== 'platform_is_admin' && /platform_is_admin/.test(fn.body) && !PLATFORM_RPCS.has(fn.name)) {
-        problems.push(`${fn.name}: checks platform_is_admin() but isn't a reviewed platform RPC`);
+      if (fn.name !== 'platform_is_admin' && /platform_is_admin|platform_require_admin/.test(fn.body) && !PLATFORM_RPCS.has(fn.name)) {
+        problems.push(`${fn.name}: checks platform_is_admin() or platform_require_admin() but isn't a reviewed platform RPC`);
       }
       if (fn.anon && !ANON_EXECUTE.has(fn.name)) problems.push(`${fn.name}: signed-out requests can run it`);
     }
