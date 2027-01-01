@@ -18,15 +18,14 @@ const shoppers = {
 
 const route = '#/shopping-list-pal';
 
-/** Opens Home Hub's menu and its settings, optionally picks a theme, and returns the chosen one. */
+/** Opens Home Hub's menu and its Settings page, optionally picks a theme, and returns the chosen one. */
 async function chooseTheme(page: Page, theme?: string) {
   await page.getByRole('button', { name: 'Open menu' }).click();
-  const settings = page.locator('#hub-menu details');
-  if (!await settings.evaluate(details => (details as HTMLDetailsElement).open)) await settings.locator('summary').click();
+  await page.getByRole('dialog', { name: 'Home Hub' }).getByRole('link', { name: 'Settings', exact: true }).click();
   const menu = page.getByRole('combobox', { name: 'Theme', exact: true });
   if (theme) await menu.selectOption(theme);
   const value = await menu.inputValue();
-  await page.getByRole('button', { name: 'Close menu' }).click();
+  await page.goBack();
   return value;
 }
 

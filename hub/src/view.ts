@@ -1,4 +1,3 @@
-import { displaySettings } from '@home-improvement/shared/display';
 import { icon, svgIcon } from '@home-improvement/shared/icons';
 import type { ModuleDefinition } from '@home-improvement/shared/module';
 import { esc, field, submit } from './household-view';
@@ -24,11 +23,10 @@ export function renderFrame(root: HTMLElement, modules: ModuleDefinition[]) {
         <ul class="drawer-links">
           <li><a href="#/" data-route="">${icon('home')} Main menu</a></li>
           ${modules.map(module => `<li data-module-link><a href="#/${module.id}" data-route="${module.id}">${svgIcon(module.icon)} ${esc(module.name)}</a></li>`).join('')}
-          <li id="hub-settings-link" hidden><a href="#/settings" data-route="settings">${icon('settings')} Settings</a></li>
-          <li id="hub-admin-link" hidden><a href="#/admin" data-route="admin">${icon('settings')} Admin</a></li>
+          <li id="hub-settings-link" data-module-link><a href="#/settings" data-route="settings">${icon('settings')} Settings</a></li>
+          <li id="hub-admin-link" hidden><a href="#/admin" data-route="admin">${icon('admin')} Admin</a></li>
         </ul>
       </nav>
-      ${displaySettings()}
       <div class="drawer-updates">
         <button id="hub-update-check" class="secondary" type="button" hidden>Check for updates</button>
         <p id="hub-update-status" role="status"></p>

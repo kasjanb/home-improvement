@@ -28,3 +28,7 @@ applyTo: "hub/**,shared/**"
 - Everyone can set a preferred name. Admin can see Google emails for membership management, not private module data.
 - Admin actions are audited and limited to housekeeping, shared recipe recovery and the recipe tag list; full diagnostics are only in the 2FA-protected Supabase dashboard.
 - `031` turns on household onboarding; `multi_household_enabled` remains the safety switch for invites.
+
+## Decisions (2027-01-15)
+- The drawer's theme/fullscreen dropdown was merged into the Settings page as a Display section (`shared/src/display.ts`'s `displaySettings`/`bindDisplaySettings`), removing the duplicate menu entry with the same gear icon. Admin keeps a distinct icon.
+- The Settings link and route are always reachable, signed in or out and online or offline: `main.ts` renders the Display section with a null household context (`renderSettings(households, client, null, ...)`) whenever full household context isn't available, so theme/fullscreen keep working in every module and fully offline.

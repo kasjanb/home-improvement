@@ -77,15 +77,10 @@ input::placeholder { color: var(--placeholder); }
 .secondary { background: var(--paper); color: var(--action); border: 1px solid var(--control-line); }
 .danger { color: var(--danger-ink); background: var(--danger-fill); border: 1px solid var(--danger-fill); }
 .quiet { border: 0; background: transparent; color: var(--muted); min-height: 40px; padding: 0 3px; font-size: .8rem; }
-.display-settings { margin: 0 0 10px; padding: 0 11px; background: var(--paper); border: 1px solid var(--line); border-radius: 14px; }
-.display-settings summary { display: flex; align-items: center; gap: 8px; min-height: 44px; list-style: none; cursor: pointer; font-size: .88rem; font-weight: 720; color: var(--action); }
-.display-settings summary::-webkit-details-marker { display: none; }
-.display-settings summary > svg:last-child { margin-left: auto; }
-.display-settings[open] summary > svg:last-child { transform: rotate(90deg); }
-.display-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 0 0 11px; }
+.display-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .display-controls select { flex: 1 1 90px; width: auto; }
 .display-controls button { white-space: nowrap; }
-.display-settings p { margin: 0 0 11px; color: var(--muted); font-size: .82rem; }
+.display-settings p { margin: 11px 0 0; color: var(--muted); font-size: .82rem; }
 .display-settings .notice { color: var(--notice-ink); }
 .notice, .error { background: var(--notice-fill); color: var(--notice-ink); border-radius: 10px; padding: 8px 10px; font-size: .85rem; margin-bottom: 8px; }
 dialog { border: 1px solid var(--line); border-radius: 17px; color: inherit; background: var(--paper); width: min(390px, calc(100vw - 26px)); padding: 18px; }

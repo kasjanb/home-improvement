@@ -223,12 +223,14 @@ test('shows setup and offline states and renders the phone view in both themes',
   const menuButton = page.getByRole('button', { name: 'Open menu' });
   const menu = page.getByRole('dialog', { name: 'Home Hub' });
   async function theme(value: 'light' | 'dark') {
+    const previous = page.url();
     await menuButton.click();
     await expect(menu.getByRole('link', { name: 'Meal Planner' })).toHaveAttribute('aria-current', 'page');
-    const themeSelect = menu.getByRole('combobox', { name: 'Theme' });
-    if (!await themeSelect.isVisible()) await menu.locator('summary').click();
-    await themeSelect.selectOption(value);
-    await menu.getByRole('button', { name: 'Close menu' }).click();
+    await menu.getByRole('link', { name: 'Settings', exact: true }).click();
+    await page.getByRole('combobox', { name: 'Theme' }).selectOption(value);
+    await page.goto(previous);
+    await page.getByRole('button', { name: `Open ${sample.title}` }).click();
+    await expect(page.getByRole('heading', { name: sample.title })).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('data-theme', value);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
     const dir = process.env.MEAL_SCREENSHOTS;

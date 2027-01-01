@@ -40,7 +40,6 @@ p.hub-panel { padding: 14px 16px; color: var(--muted); }
 .drawer-links { list-style: none; padding: 0; margin: 0; display: grid; gap: 3px; }
 .drawer-links a { display: flex; align-items: center; gap: 11px; min-height: 48px; padding: 0 12px; border-radius: 12px; color: var(--action); font-weight: 720; text-decoration: none; }
 .drawer-links a[aria-current=page] { background: var(--soft); box-shadow: inset 3px 0 var(--action); }
-.drawer .display-settings { margin: 0; }
 .drawer-updates:has(button[hidden]) { display: none; }
 .drawer-updates .secondary { width: 100%; }
 #hub-update-status { color: var(--muted); font-size: .82rem; margin: 8px 0 0; }

@@ -166,9 +166,9 @@ test('edits recurring bills and filters monthly, annual and category totals on a
   await page.getByRole('button', { name: 'Open menu' }).click();
   const menu = page.getByRole('dialog', { name: 'Home Hub' });
   await expect(menu.getByRole('link', { name: 'Home Bills' })).toHaveAttribute('aria-current', 'page');
-  await menu.locator('summary').click();
-  await menu.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
-  await menu.getByRole('button', { name: 'Close menu' }).click();
+  await menu.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
+  await page.goBack();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   if (screenshotDir) await page.screenshot({ path: join(screenshotDir, 'home-bills-dark-phone.png'), fullPage: true, animations: 'disabled' });
 

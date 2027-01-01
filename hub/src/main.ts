@@ -1,5 +1,5 @@
 import { createHouseholdClient, readGoogleRedirectError, signInWithGoogle } from '@home-improvement/shared/auth';
-import { setupDisplay } from '@home-improvement/shared/display';
+import { initDisplayTheme } from '@home-improvement/shared/display';
 import { svgIcon } from '@home-improvement/shared/icons';
 import type { ModuleDefinition, ModuleImplementation, MountedModule } from '@home-improvement/shared/module';
 import { renderAdmin } from './admin';
@@ -20,7 +20,7 @@ restoreReturnRoute();
 const client = createHouseholdClient(authKey);
 const root = document.querySelector<HTMLElement>('#app')!;
 renderFrame(root, modules);
-setupDisplay(themeKey);
+initDisplayTheme(themeKey);
 
 const el = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const button = (id: string) => el<HTMLButtonElement>(id);
@@ -97,7 +97,6 @@ function update() {
   const signedIn = !!account;
   el('hub-account').hidden = !signedIn;
   for (const link of menu.querySelectorAll<HTMLElement>('[data-module-link]')) link.hidden = phase !== 'ready';
-  el('hub-settings-link').hidden = !householdContext;
   el('hub-admin-link').hidden = !householdContext?.platformAdmin;
 
   el('hub-gate').hidden = true;
@@ -129,6 +128,16 @@ function update() {
         else renderAdmin(households, client, householdContext, section, () => {
           if (account?.id === user) recheck();
         });
+      }
+      return;
+    }
+    if (route === 'settings') {
+      // The Display section works offline and signed out; only household management needs an account.
+      households.hidden = false;
+      const key = 'settings:offline';
+      if (renderedScreen !== key) {
+        renderedScreen = key;
+        renderSettings(households, client, null, () => {}, () => {});
       }
       return;
     }

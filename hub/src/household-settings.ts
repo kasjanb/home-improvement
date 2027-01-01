@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@home-improvement/shared/auth';
+import { bindDisplaySettings, displaySettings } from '@home-improvement/shared/display';
 import { action, card, esc, field, roleName, screen, submit, when } from './household-view';
 import { invalidInvite, joinCode, rpc, type Household, type HouseholdContext, type Invite, type NewInvite } from './households';
 
@@ -74,7 +75,7 @@ export function renderJoin(root: HTMLElement, db: SupabaseClient, context: House
 
 type MemberInvite = Invite & { created_by_name: string | null; used_by_name: string | null };
 
-export function renderSettings(root: HTMLElement, db: SupabaseClient, initial: HouseholdContext,
+export function renderSettings(root: HTMLElement, db: SupabaseClient | null, initial: HouseholdContext | null,
   membershipChanged: () => void, contextUpdated: (context: HouseholdContext) => void) {
   const ui = screen(root);
   let context = initial;
@@ -82,13 +83,14 @@ export function renderSettings(root: HTMLElement, db: SupabaseClient, initial: H
   let created: NewInvite | null = null;
 
   async function loadInvites() {
-    if (context.role === 'owner') invites = await rpc<MemberInvite[]>(db, 'household_list_invites');
+    if (context?.role === 'owner' && db) invites = await rpc<MemberInvite[]>(db, 'household_list_invites');
     draw();
   }
 
   async function refresh(message: string) {
+    if (!db) return;
     context = await rpc<HouseholdContext>(db, 'household_context');
-    if (context.household?.id !== initial.household?.id) {
+    if (context.household?.id !== initial?.household?.id) {
       membershipChanged();
       return;
     }
@@ -99,16 +101,19 @@ export function renderSettings(root: HTMLElement, db: SupabaseClient, initial: H
   }
 
   function draw() {
+    ui.content.innerHTML = displaySettings();
+    bindDisplaySettings(ui.content);
+    if (!context || !db) return;
     const owner = context.role === 'owner';
     const ownerCount = context.members.filter(member => member.role === 'owner').length;
     const canLeave = !owner || ownerCount > 1 || context.members.length === 1;
     const name = esc(context.household?.name ?? '');
-    ui.content.innerHTML = card('Your name', `
+    ui.content.insertAdjacentHTML('beforeend', card('Your name', `
       <p>Shown to your household as <strong>${esc(context.me.display_name)}</strong>. Leave blank to use your Google name.</p>
       <form id="preferred-name" class="household-form">
         ${field('Preferred name', 'name', context.me.preferred_name ?? '', 'maxlength="40" autocomplete="nickname"')}
         ${submit('Save your name')}
-      </form>`);
+      </form>`));
     if (context.household) {
       ui.content.insertAdjacentHTML('beforeend', card('Household', `
         ${owner ? `<form id="household-name" class="household-form">
@@ -146,7 +151,7 @@ export function renderSettings(root: HTMLElement, db: SupabaseClient, initial: H
       await refresh('Household renamed.');
     });
     ui.clicks('[data-role]', async button => {
-      const member = context.members.find(member => member.id === button.dataset.role)!;
+      const member = context!.members.find(member => member.id === button.dataset.role)!;
       const role = member.role === 'owner' ? 'member' : 'owner';
       if (!confirm(`Make ${member.display_name} ${role === 'owner' ? 'an owner' : 'a member'}?`)) return;
       await rpc(db, 'household_set_role', { p_user: member.id, p_role: role });
@@ -154,7 +159,7 @@ export function renderSettings(root: HTMLElement, db: SupabaseClient, initial: H
       await refresh('Role updated.');
     });
     ui.clicks('[data-remove]', async button => {
-      const member = context.members.find(member => member.id === button.dataset.remove)!;
+      const member = context!.members.find(member => member.id === button.dataset.remove)!;
       if (!confirm(`Remove ${member.display_name} from this household?`)) return;
       await rpc(db, 'household_remove_member', { p_user: member.id });
       await refresh('Member removed.');
@@ -182,5 +187,5 @@ export function renderSettings(root: HTMLElement, db: SupabaseClient, initial: H
   }
 
   draw();
-  if (context.role === 'owner') void ui.run(loadInvites);
+  if (context?.role === 'owner') void ui.run(loadInvites);
 }

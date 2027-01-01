@@ -100,9 +100,9 @@ test('finds and changes shared contacts from both Home Hub menus on a phone', as
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
   if (output) await page.screenshot({ path: join(output, 'contacts-trades-light-phone.png'), fullPage: true, animations: 'disabled' });
   await openMenu();
-  await menu.locator('summary').click();
-  await menu.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
-  await menu.getByRole('button', { name: 'Close menu' }).click();
+  await menu.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByRole('combobox', { name: 'Theme' }).selectOption('dark');
+  await page.goBack();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
   await expect(page.locator('#hub-brand svg')).toBeVisible();
   if (output) await page.screenshot({ path: join(output, 'contacts-trades-dark-phone.png'), fullPage: true, animations: 'disabled' });

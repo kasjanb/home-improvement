@@ -6,6 +6,7 @@ const paths = {
   edit: '<path d="m5 15 10-10 4 4-10 10-5 1zm8-8 4 4"/>',
   trash: '<path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/>',
   settings: '<path d="M4 7h16M4 17h16m-11-3v6m6-16v6"/>',
+  admin: '<path d="M12 3 5 6v5c0 4.6 3 7.9 7 10 4-2.1 7-5.4 7-10V6l-7-3Z"/><path d="m9.5 12 1.8 1.8L15 9.8"/>',
   fullscreen: '<path d="M8 4H4v4m12-4h4v4M4 16v4h4m12-4v4h-4"/>',
   arrow: '<path d="m9 6 6 6-6 6"/>',
   logout: '<path d="M10 4H5v16h5m4-4 4-4-4-4m-5 4h9"/>',

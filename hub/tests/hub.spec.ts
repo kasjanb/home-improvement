@@ -220,6 +220,7 @@ test('owner Settings updates names and manages one-time invites while protecting
   await openMenu(page);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   const settings = page.locator('#hub-households');
+  await expect(settings.getByRole('combobox', { name: 'Theme' })).toBeVisible();
   await expect(settings.getByRole('button', { name: 'Leave household' })).toBeDisabled();
   await expect(settings.getByRole('button', { name: 'Make member' })).toBeDisabled();
   await settings.getByRole('textbox', { name: 'Preferred name' }).fill('Allie');
@@ -444,8 +445,6 @@ test('opens on a main menu and switches modules from the slide-out menu', async 
   await expect(menu.getByRole('link')).toHaveText(['Main menu', 'Shopping List Pal', 'To Do', 'Home Bills', 'Contacts & Trades', 'Important Dates', 'Meal Planner', 'Settings']);
   await expect(menu.getByRole('link', { name: 'To Do' })).toHaveAttribute('aria-current', 'page');
   await expect(menu.getByText('Signed in as alice@example.com')).toBeVisible();
-  await menu.locator('summary').click();
-  await expect(menu.getByRole('combobox', { name: 'Theme' })).toBeVisible();
   await expect(menu.getByRole('button', { name: 'Sign out' })).toBeVisible();
   if (output) await page.screenshot({ path: join(output, 'hub-menu-open-phone.png'), animations: 'disabled' });
 
@@ -694,9 +693,8 @@ test('warns before sign-out discards changes any module saved offline', async ({
 });
 
 test('offers browser full screen on Android and only the install hint on iPhone', async ({ page, browser, baseURL }) => {
-  await page.goto('./');
-  await openMenu(page);
-  await page.locator('#hub-menu summary').click();
+  await page.goto('./#/settings');
+  await expect(heading(page)).toHaveText('Settings');
   await expect(page.getByText(/Add to Home Screen/)).toBeHidden();
   await page.getByRole('button', { name: 'Full screen', exact: true }).click();
   await expect.poll(() => page.evaluate(() => !!document.fullscreenElement)).toBe(true);
@@ -709,15 +707,11 @@ test('offers browser full screen on Android and only the install hint on iPhone'
       Object.defineProperty(navigator, 'standalone', { get: () => sessionStorage.getItem('test-installed') === 'true' });
     });
     const phone = await iphone.newPage();
-    await phone.goto(baseURL!);
-    await openMenu(phone);
-    await phone.locator('#hub-menu summary').click();
+    await phone.goto(`${baseURL!}#/settings`);
     await expect(phone.getByRole('button', { name: 'Full screen', exact: true })).toBeHidden();
     await expect(phone.getByText('Share → Add to Home Screen')).toBeVisible();
     await phone.evaluate(() => sessionStorage.setItem('test-installed', 'true'));
     await phone.reload();
-    await openMenu(phone);
-    await phone.locator('#hub-menu summary').click();
     await expect(phone.getByText(/Add to Home Screen/)).toBeHidden();
     await expect(phone.getByRole('button', { name: 'Full screen', exact: true })).toBeHidden();
   } finally {
