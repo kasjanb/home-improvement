@@ -6,17 +6,23 @@ import { applyMigrations, createHouseholds, migrationFiles, OUR_HOME, supabaseSh
 const billsMigration = async () => (await migrationFiles()).find(file => file.endsWith('_home_bills_households.sql'));
 const names = rows => rows.map(row => row.name).sort();
 
-test('existing payers, categories and bills all move to "Our home" unchanged', async () => {
+test('existing payers, categories and bills all move to "Our home" unchanged, and each member gets a payer', async () => {
   const db = new PGlite();
   try {
     await supabaseShell(db);
-    const file = await billsMigration();
-    const number = Number(file.slice(0, 3));
+    const files = await migrationFiles();
+    const number = Number((await billsMigration()).slice(0, 3));
+    const payersNumber = Number(files.find(file => file.endsWith('_home_bills_member_payers.sql')).slice(0, 3));
     await applyMigrations(db, { before: number });
     await db.exec(`
-      insert into auth.users (id) values ('00000000-0000-4000-8000-0000000000aa');
-      insert into public.household_members (user_id) values ('00000000-0000-4000-8000-0000000000aa');
-      insert into public.home_bills_payers (name) values ('Kasjan');
+      insert into auth.users (id, raw_user_meta_data) values
+        ('00000000-0000-4000-8000-0000000000aa', '{"full_name": "Kasjan"}'),
+        ('00000000-0000-4000-8000-0000000000bb', '{"full_name": "Ben"}'),
+        ('00000000-0000-4000-8000-0000000000cc', '{}');
+      insert into public.household_members (user_id) values
+        ('00000000-0000-4000-8000-0000000000aa'), ('00000000-0000-4000-8000-0000000000bb'),
+        ('00000000-0000-4000-8000-0000000000cc');
+      insert into public.home_bills_payers (name) values ('Kasjan'), ('ben');
       insert into public.home_bills_categories (name) values ('Car');
       insert into public.home_bills_bills (name, amount_pence, category_id, payer_id, payment_day)
       select 'Fuel', 4000, c.id, p.id, 3 from public.home_bills_payers p, public.home_bills_categories c
@@ -28,13 +34,32 @@ test('existing payers, categories and bills all move to "Our home" unchanged', a
       bills: (await db.query('select id, name, category_id, payer_id from public.home_bills_bills order by id')).rows,
     });
     const before = await snapshot();
-    await applyMigrations(db, { from: number });
+    await applyMigrations(db, { from: number, before: payersNumber });
     assert.deepEqual(await snapshot(), before);
     for (const table of ['home_bills_payers', 'home_bills_categories', 'home_bills_bills']) {
       assert.deepEqual((await db.query(`select distinct household_id from public.${table}`)).rows, [{ household_id: OUR_HOME }]);
     }
-    assert.deepEqual((await db.query('select count(*)::int as linked from public.home_bills_payers where user_id is not null')).rows,
-      [{ linked: 0 }], 'existing members of "Our home" keep their payers as they were');
+
+    await applyMigrations(db, { from: payersNumber });
+    const after = await snapshot();
+    assert.deepEqual(after.categories, before.categories);
+    assert.deepEqual(after.bills, before.bills);
+    const kept = new Set(before.payers.map(payer => payer.id));
+    assert.deepEqual(after.payers.filter(payer => kept.has(payer.id)), before.payers, 'existing payers keep their names');
+    const linked = (await db.query(`select p.name, p.user_id, p.household_id from public.home_bills_payers p
+      where p.user_id is not null order by p.name`)).rows;
+    // Kasjan's payer is linked as is; "ben" isn't Ben's exact name, so Ben gets a new numbered payer.
+    assert.deepEqual(linked, [
+      { name: 'Ben 2', user_id: '00000000-0000-4000-8000-0000000000bb', household_id: OUR_HOME },
+      { name: 'Kasjan', user_id: '00000000-0000-4000-8000-0000000000aa', household_id: OUR_HOME },
+      { name: 'Someone', user_id: '00000000-0000-4000-8000-0000000000cc', household_id: OUR_HOME },
+    ]);
+    assert.equal(after.payers.find(payer => payer.name === 'Kasjan').id, before.payers.find(payer => payer.name === 'Kasjan').id);
+    assert.deepEqual(names(after.payers), ['Ben 2', 'Joint', 'Kasjan', 'Someone', 'ben']);
+
+    // Running it again adds nothing.
+    await applyMigrations(db, { from: payersNumber });
+    assert.deepEqual(await snapshot(), after);
   } finally {
     await db.close();
   }
