@@ -1,5 +1,5 @@
 import type { SupabaseClient } from '@home-improvement/shared/auth';
-import type { Item, ItemDetails, Snapshot } from './model';
+import type { Category, DictionaryEntry, Item, ItemDetails, Snapshot } from './model';
 
 export class ShopError extends Error {
   constructor(message: string, public readonly code: string, public readonly retryable: boolean) {
@@ -15,6 +15,16 @@ export function backend(db: SupabaseClient) {
   return {
     async snapshot(): Promise<Snapshot> {
       const { data, error, status } = await db.rpc('shopping_snapshot');
+      assertSuccess(error, status);
+      return data;
+    },
+    async dictionarySuggestions(prefix: string): Promise<DictionaryEntry[]> {
+      const { data, error, status } = await db.rpc('shopping_dictionary_suggest', { p_prefix: prefix });
+      assertSuccess(error, status);
+      return data ?? [];
+    },
+    async dictionaryCategory(name: string): Promise<Category | null> {
+      const { data, error, status } = await db.rpc('shopping_dictionary_category', { p_name: name });
       assertSuccess(error, status);
       return data;
     },

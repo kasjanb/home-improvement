@@ -1,7 +1,7 @@
 import { approvalGate } from '@home-improvement/shared/auth';
 import type { ModuleSession, MountedModule } from '@home-improvement/shared/module';
 import { ShopError } from './backend';
-import { categories, matchingSuggestions, suggestCategory, type Category, type Item, type ItemDetails } from './model';
+import { categories, learnedCategory, matchingSuggestions, productNameKey, suggestCategory, type Category, type DictionaryEntry, type Item, type ItemDetails } from './model';
 import { londonDate, parsePence, penceInput } from './money';
 import { rangeDates, renderReport, type RangeKey, type ReportState } from './report-view';
 import { spendingApi, spendingMissing, type ProductPrices, type SpendLine } from './spending';
@@ -47,6 +47,8 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
   let editing: Item | null = null;
   let chosenSuggestion: ItemDetails | null = null;
   let suggestions: ItemDetails[] = [];
+  let dictionary: { prefix: string; household: string | null | undefined; entries: DictionaryEntry[] } | null = null;
+  let dictionaryTimer: ReturnType<typeof setTimeout> | undefined;
   let finishTarget: string | null = null;
   let removeTarget: Item | null = null;
   let opened: string | null = null;
@@ -74,11 +76,13 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     const snapshot = shop?.snapshot;
     if (!shop) return;
     if (!snapshot) {
+      clearDictionary();
       gate(shop.problem || 'Connecting to the household list…', { retry: !!shop.problem });
       return;
     }
     const denied = approvalGate(snapshot.member, 'the household list');
     if (denied) {
+      clearDictionary();
       gate(denied.message, denied);
       return;
     }
@@ -137,14 +141,49 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     el('details').hidden = !show;
   }
 
+  const historySuggestions = () => shop?.snapshot?.suggestions ?? [];
+  const dictionaryEntries = () => dictionary && dictionary.household === shop?.snapshot?.householdId
+    ? dictionary.entries : [];
+
   function refreshCategory() {
-    const suggested = suggestCategory(input('item-name').value);
+    const suggested = suggestCategory(input('item-name').value, historySuggestions(), dictionaryEntries());
     category.options[0].text = `Automatic: ${categories[suggested].label}`;
   }
 
+  function clearDictionary() {
+    clearTimeout(dictionaryTimer);
+    dictionary = null;
+  }
+
+  function refreshDictionary() {
+    const current = shop;
+    const prefix = productNameKey(input('item-name').value);
+    const household = current?.snapshot?.householdId;
+    if (!current?.ready || !navigator.onLine || tab !== 'list' || editing || chosenSuggestion || prefix.length < 2 || prefix.length > 60) {
+      clearDictionary();
+      return;
+    }
+    if (dictionary?.prefix === prefix && dictionary.household === household) return;
+    clearDictionary();
+    const request = { prefix, household, entries: [] as DictionaryEntry[] };
+    dictionary = request;
+    dictionaryTimer = setTimeout(async () => {
+      try {
+        const entries = await current.api.dictionarySuggestions(prefix);
+        if (dictionary !== request || shop !== current || current.snapshot?.householdId !== household) return;
+        request.entries = entries;
+        refreshSuggestions();
+      } catch (error) {
+        if (dictionary === request) console.warn('Loading product suggestions failed', error);
+      }
+    }, 180);
+  }
+
   function refreshSuggestions() {
+    refreshDictionary();
+    refreshCategory();
     const next = shop?.ready && !busy && tab === 'list' && !editing && !chosenSuggestion
-      ? matchingSuggestions(input('item-name').value, shop.snapshot?.suggestions ?? [], shop.items)
+      ? matchingSuggestions(input('item-name').value, historySuggestions(), shop.items, dictionaryEntries())
       : [];
     if (next.length === suggestions.length && next.every(({ name, variant, quantity, category }, index) => {
       const current = suggestions[index];
@@ -163,7 +202,6 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     el('submit-item').querySelector('span')!.textContent = 'Add';
     button('cancel-edit').hidden = true;
     button('remove-item').hidden = true;
-    refreshCategory();
     refreshSuggestions();
     showDetails(false);
   }
@@ -174,7 +212,6 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     input('item-name').value = item.name;
     input('quantity').value = item.quantity;
     input('variant').value = item.variant;
-    refreshCategory();
     refreshSuggestions();
     category.value = item.category;
     el('item-label').textContent = 'Edit item';
@@ -207,7 +244,6 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       if (category.value === chosenSuggestion.category) category.value = '';
       chosenSuggestion = null;
     }
-    refreshCategory();
     refreshSuggestions();
   };
   el('item-suggestions').onclick = event => {
@@ -220,7 +256,6 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     input('quantity').value = item.quantity;
     input('variant').value = item.variant;
     category.value = item.category;
-    refreshCategory();
     refreshSuggestions();
     showDetails(true);
     input('item-name').focus();
@@ -298,10 +333,22 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     showNotice('');
     render();
     try {
-      await current.api.save(trip, editing?.id ?? null, {
+      const item = editing?.id ?? null;
+      const history = historySuggestions();
+      const entries = dictionaryEntries();
+      const details = {
         name, quantity: input('quantity').value.trim(), variant: input('variant').value.trim(),
-        category: (category.value as Category | '') || suggestCategory(name),
-      });
+      };
+      let chosen = (category.value as Category | '') || learnedCategory(name, history, entries);
+      if (!chosen && navigator.onLine && name.length >= 2 && name.length <= 60) {
+        try {
+          chosen = await current.api.dictionaryCategory(name) ?? undefined;
+        } catch (error) {
+          console.warn('Loading product category failed', error);
+        }
+      }
+      if (shop !== current) return;
+      await current.api.save(trip, item, { ...details, category: chosen ?? suggestCategory(name) });
       if (shop === current) resetForm();
     } catch (error) {
       if (shop === current) showNotice(mutationMessage(error, 'Couldn’t save the item. Please try again.'));
@@ -800,6 +847,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
     authenticate: () => shop?.authenticate(),
     pending: () => shop?.pending ?? 0,
     unmount() {
+      clearDictionary();
       shop?.dispose(false);
       shop = null;
       scanner.close();

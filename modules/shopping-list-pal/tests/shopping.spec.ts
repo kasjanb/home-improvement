@@ -1,7 +1,7 @@
 import { expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import type { Category, Item, ItemDetails, Trip } from '../src/model';
+import type { Category, DictionaryEntry, Item, ItemDetails, Trip } from '../src/model';
 import type { SpendLine, TripSpend } from '../src/spending';
 
 type Spend = Omit<TripSpend, 'lines_pence' | 'line_count' | 'counted_pence'> & { lines: SpendLine[] };
@@ -129,6 +129,7 @@ function fakeHousehold({ spending = true, reports = true, householdId = randomUU
   const finishCalls: string[][] = [];
   const history: Trip[] = [];
   const suggestions: ItemDetails[] = [];
+  const dictionary: DictionaryEntry[] = [];
   const channels = new Set<Channel>();
   const bindingsSeen: { event: string; schema: string; table: string; filter?: string }[] = [];
   let snapshotReads = 0;
@@ -146,7 +147,7 @@ function fakeHousehold({ spending = true, reports = true, householdId = randomUU
     notify('shopping_trips');
   };
   return {
-    add, finish, current, suggestions, finishCalls, spends, imports, aliases, scanRequests, householdId, bindingsSeen,
+    add, finish, current, suggestions, dictionary, finishCalls, spends, imports, aliases, scanRequests, householdId, bindingsSeen,
     get snapshotReads() { return snapshotReads; },
     notifyDelete(id: string) { channels.forEach(channel => channel('shopping_trips', id)); },
     failSave: () => { failNextSave = true; },
@@ -213,6 +214,14 @@ function fakeHousehold({ spending = true, reports = true, householdId = randomUU
             : { member: true, ...(householdId && { householdId }), tripId: trip, items: current(), history, suggestions });
         }
         if (who === 'outsider') return reply({ code: '42501', message: 'Not approved' }, 403);
+        if (url.pathname.endsWith('/shopping_dictionary_suggest')) {
+          const prefix = request.postDataJSON().p_prefix;
+          return reply(dictionary.filter(item => item.name.toLowerCase().startsWith(prefix)));
+        }
+        if (url.pathname.endsWith('/shopping_dictionary_category')) {
+          const name = request.postDataJSON().p_name.toLowerCase();
+          return reply(dictionary.find(item => item.name.toLowerCase() === name)?.category ?? null);
+        }
         if (url.pathname === '/functions/v1/scan-receipt') {
           scanRequests.push(request.postDataJSON());
           const next = scanReplies.shift() ?? { status: 404, body: { code: 'NOT_FOUND', message: 'Requested function was not found' } };
@@ -523,7 +532,7 @@ test('suggests repeat products, skips active matches and fills an editable draft
     await expect(page.getByRole('heading', { name: category, exact: true })).toBeVisible();
   }
   await name.fill('cr');
-  const suggestions = page.getByRole('group', { name: 'Suggestions from past lists' });
+  const suggestions = page.getByRole('group', { name: 'Product suggestions' });
   await expect(suggestions.getByRole('button')).toHaveText([/Crisps.*Ready salted/, /Cream crackers/]);
   const output = process.env.SHOPPING_SCREENSHOTS;
   if (output) await page.screenshot({ path: join(output, 'shopping-suggestions-categories-phone.png'), fullPage: true, animations: 'disabled' });
@@ -538,6 +547,37 @@ test('suggests repeat products, skips active matches and fills an editable draft
   await expect(page.getByLabel('Quantity', { exact: true })).toHaveValue('');
   await expect(category).toHaveValue('');
   await expect(page.getByRole('option', { name: 'Automatic: Home Use' })).toBeAttached();
+});
+
+test('merges name-only dictionary matches after household history and uses learned automatic categories', async ({ context, page }) => {
+  const household = fakeHousehold();
+  household.suggestions.push({ name: 'Chocolate drops', variant: 'Dark', quantity: '2 bags', category: 'other' });
+  household.dictionary.push(
+    { name: 'Chocolate biscuits', category: 'snacks' },
+    { name: 'Chocolate drops', category: 'snacks' },
+    { name: 'Semolina', category: 'misc' },
+  );
+  await household.connect(context);
+  await page.goto(`./${route}`);
+  const name = page.getByLabel('Add something to the list');
+  const add = page.getByRole('button', { name: 'Add item', exact: true });
+  const suggestions = page.getByRole('group', { name: 'Product suggestions' });
+  await name.fill('choc');
+  await expect(suggestions.getByRole('button')).toHaveText([/Chocolate drops.*Dark.*2 bags/, /Chocolate biscuits/]);
+  await suggestions.getByRole('button', { name: /Chocolate biscuits/ }).click();
+  await expect(page.getByLabel('Quantity', { exact: true })).toBeEmpty();
+  await expect(page.getByLabel('Variant', { exact: true })).toBeEmpty();
+  await add.click();
+  await expect(page.getByRole('heading', { name: 'Snacks', exact: true })).toBeVisible();
+
+  await name.fill('Chocolate drops');
+  await expect(page.locator('#category option').first()).toHaveText('Automatic: Other aisles');
+  await add.click();
+  await expect(page.getByRole('heading', { name: 'Other aisles', exact: true })).toBeVisible();
+
+  await name.fill('Semolina');
+  await add.click();
+  await expect(page.getByRole('heading', { name: 'Misc.', exact: true })).toBeVisible();
 });
 
 test('marks unchecked items for review starting with the fourth carry-over', async ({ context, page }) => {

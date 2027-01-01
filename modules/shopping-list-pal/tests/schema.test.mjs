@@ -1,8 +1,107 @@
 import { readFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { PGlite } from '@electric-sql/pglite';
 import { applyMigrations, createHouseholds, migrationFiles, OUR_HOME, supabaseShell } from '../../../shared/tests/households.mjs';
+
+test('dictionary only exposes own votes, curated rows, and thresholded names and categories', async () => {
+  const h = await createHouseholds();
+  try {
+    const suggest = (user, prefix) => h.sql(user, 'select * from public.shopping_dictionary_suggest($1)', [prefix]);
+    const category = async (user, name) => (await h.one(user, 'select public.shopping_dictionary_category($1) as category', [name])).category;
+    const snapshot = async user => (await h.one(user, 'select public.shopping_snapshot() as snapshot')).snapshot;
+    const tripA = (await snapshot('a1')).tripId;
+    const save = (user, trip, name, aisle, item = null) => h.sql(user,
+      "select public.shopping_save_item($1, $2, $3, 'private quantity', 'private variant', $4)",
+      [trip, item, name, aisle]);
+    const extraTrips = [];
+    await h.admin('update public.platform_settings set multi_household_enabled = true where singleton');
+    for (const name of ['Third home', 'Fourth home']) {
+      const { id } = (await h.admin('insert into public.households (name) values ($1) returning id', [name]))[0];
+      await h.admin('select public.household_seed($1)', [id]);
+      const [{ id: trip }] = await h.admin('select id from public.shopping_trips where household_id = $1 and completed_at is null', [id]);
+      extraTrips.push({ id, trip });
+    }
+    const add = ({ id, trip }, name, aisle) => h.admin(
+      'insert into public.shopping_items (id, household_id, trip_id, name, category) values ($1, $2, $3, $4, $5)',
+      [randomUUID(), id, trip, name, aisle]);
+    const product = 'Zesty oat spread';
+
+    await save('a1', tripA, product, 'misc');
+    const item = (await snapshot('a1')).items.find(row => row.name === product);
+    await save('a2', tripA, product, 'snacks', item.id);
+    await save('a1', tripA, 'zesty oat spread', 'snacks');
+    await save('a1', tripA, 'Zesty 123456 sauce', 'produce');
+    await save('a1', tripA, `Zesty ${'x'.repeat(55)}`, 'produce');
+    await save('a1', tripA, 'Zebra spread', 'other');
+    await save('a1', tripA, 'mILK', 'misc');
+    assert.deepEqual(await suggest('a2', ' zeST '), [{ name: 'zesty oat spread', category: 'snacks' }]);
+    assert.deepEqual(await suggest('b2', 'ze'), []);
+    assert.deepEqual(await suggest('a1', 'z'), []);
+    assert.deepEqual(await suggest('a1', '%z'), []);
+    assert.deepEqual(await suggest('b2', 'milk'), [{ name: 'Milk', category: 'other' }]);
+    assert.equal(await category('b2', 'MILK'), 'other');
+    assert.equal(await category('a1', product), null);
+
+    await add(extraTrips[0], product, 'snacks');
+    await add(extraTrips[0], 'Zebra spread', 'other');
+    assert.deepEqual(await suggest('b2', 'ze'), []);
+    assert.equal(await category('b2', product), null);
+    await add(extraTrips[1], product, 'produce');
+    await add(extraTrips[1], 'Zebra spread', 'other');
+    await save('b1', (await snapshot('b1')).tripId, 'Zesty private B', 'misc');
+    assert.deepEqual(await suggest('b2', 'ze'), [
+      { name: 'Zesty private B', category: 'misc' },
+      { name: 'Zebra spread', category: 'other' },
+      { name: product, category: 'snacks' },
+    ]);
+    assert.equal(await category('b1', ' ZESTY  OAT SPREAD '), 'snacks');
+    assert.deepEqual(await suggest('outsider', 'milk'), []);
+    assert.equal(await category('outsider', 'milk'), null);
+    for (const table of ['shopping_dictionary', 'shopping_dictionary_votes']) {
+      await assert.rejects(h.sql('a1', `select * from public.${table}`), { code: '42501' });
+    }
+    await assert.rejects(h.sql('a1', "select public.shopping_dictionary_vote($1, 'Forged name', 'other')", [h.B]), { code: '42501' });
+    const starter = await h.admin('select starter_category as category, count(*)::int as count from public.shopping_dictionary where starter_name is not null group by starter_category');
+    assert.deepEqual(starter.map(row => row.category).sort(), ['chilled', 'home_use', 'misc', 'other', 'produce', 'snacks']);
+    assert.ok(Math.abs(starter.reduce((total, row) => total + row.count, 0) - 200) <= 10);
+
+    await h.admin('update public.platform_settings set dictionary_min_households = 4 where singleton');
+    assert.deepEqual(await suggest('b2', 'ze'), [{ name: 'Zesty private B', category: 'misc' }]);
+    await h.expireSession('b2');
+    assert.deepEqual(await suggest('b2', 'ze'), []);
+  } finally {
+    await h.close();
+  }
+});
+
+test('dictionary backfill casts just the founding household’s latest eligible vote per normalised name', async () => {
+  const db = new PGlite();
+  try {
+    const file = (await migrationFiles()).find(name => name.endsWith('_shopping_dictionary.sql'));
+    assert.ok(file);
+    const number = Number(file.slice(0, 3));
+    await supabaseShell(db);
+    await applyMigrations(db, { before: number });
+    await db.query(`
+      insert into public.shopping_items (trip_id, household_id, name, category, created_at, carry_count)
+      select t.id, t.household_id, x.name, x.category, x.created_at::timestamptz, x.carry_count
+      from public.shopping_trips t cross join (values
+        ('Bramley   apples', 'other', '2026-01-01', 0),
+        ('Bramley apples', 'produce', '2026-01-02', 0),
+        ('BRAMLEY APPLES', 'other', '2026-01-03', 1),
+        ('Shop 123456 code', 'other', '2026-01-03', 0)
+      ) x(name, category, created_at, carry_count)
+      where t.household_id = $1 and t.completed_at is null
+    `, [OUR_HOME]);
+    await applyMigrations(db, { from: number, before: number + 1 });
+    assert.deepEqual((await db.query('select name, category, households from public.shopping_dictionary where households > 0')).rows,
+      [{ name: 'Bramley apples', category: 'produce', households: 1 }]);
+  } finally {
+    await db.close();
+  }
+});
 
 test('shopping trips, list writes and repeat suggestions stay in their household', async () => {
   const h = await createHouseholds();

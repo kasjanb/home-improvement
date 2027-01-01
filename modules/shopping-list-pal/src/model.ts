@@ -16,6 +16,8 @@ export interface ItemDetails {
   category: Category;
 }
 
+export type DictionaryEntry = Pick<ItemDetails, 'name' | 'category'>;
+
 export interface Item extends ItemDetails {
   id: string;
   trip_id: string;
@@ -46,7 +48,15 @@ const snacks = /\b(crisps|crackers?|biscuits?|cookies?|chocolates?|popcorn|pretz
 const homeUse = /\b(toilet (paper|rolls?|tissue)|loo rolls?|kitchen (paper|rolls?|towels?)|paper towels?|tissues?|washing[- ]up liquid|laundry detergent|dishwasher tablets?|bin (bags?|liners?))\b/i;
 const misc = /\b(foil|cling film|baking (paper|parchment)|greaseproof paper|freezer bags?|batteries|light ?bulbs?|matches)\b/i;
 
-export function suggestCategory(name: string): Category {
+export function learnedCategory(name: string, history: DictionaryEntry[], dictionary: DictionaryEntry[] = []): Category | undefined {
+  const key = productNameKey(name);
+  return history.find(item => productNameKey(item.name) === key)?.category
+    ?? dictionary.find(item => productNameKey(item.name) === key)?.category;
+}
+
+export function suggestCategory(name: string, history: DictionaryEntry[] = [], dictionary: DictionaryEntry[] = []): Category {
+  const learned = learnedCategory(name, history, dictionary);
+  if (learned) return learned;
   if (homeUse.test(name)) return 'home_use';
   if (misc.test(name)) return 'misc';
   if (snacks.test(name)) return 'snacks';
@@ -55,12 +65,16 @@ export function suggestCategory(name: string): Category {
   return produce.test(name) ? 'produce' : 'other';
 }
 
-const normalise = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
-export const itemKey = (item: Pick<ItemDetails, 'name' | 'variant'>) => JSON.stringify([normalise(item.name), normalise(item.variant)]);
+export const productNameKey = (text: string) => text.trim().replace(/\s+/g, ' ').toLowerCase();
+export const itemKey = (item: Pick<ItemDetails, 'name' | 'variant'>) => JSON.stringify([productNameKey(item.name), productNameKey(item.variant)]);
 
-export function matchingSuggestions(query: string, history: ItemDetails[], active: Item[]): ItemDetails[] {
-  const prefix = normalise(query);
+export function matchingSuggestions(query: string, history: ItemDetails[], active: Item[], dictionary: DictionaryEntry[] = []): ItemDetails[] {
+  const prefix = productNameKey(query);
   if (!prefix) return [];
   const present = new Set(active.map(itemKey));
-  return history.filter(item => normalise(item.name).startsWith(prefix) && !present.has(itemKey(item))).slice(0, 4);
+  const own = history.filter(item => productNameKey(item.name).startsWith(prefix) && !present.has(itemKey(item))).slice(0, 4);
+  if (own.length === 4 || !dictionary.length) return own;
+  const known = new Set([...history, ...active].map(item => productNameKey(item.name)));
+  const shared = dictionary.filter(item => !known.has(productNameKey(item.name)));
+  return [...own, ...shared.slice(0, 4 - own.length).map(item => ({ ...item, quantity: '', variant: '' }))];
 }

@@ -29,6 +29,8 @@ const RPC_ONLY_TABLES = {
   platform_settings: 'Safety switch and whole-app caps',
   platform_audit_log: 'Append-only audit log',
   shopping_scan_usage: 'Per-person daily scan allowance',
+  shopping_dictionary: 'Names and categories only through the thresholded dictionary RPCs',
+  shopping_dictionary_votes: 'Private household votes; never readable by clients',
   todo_create_receipts: 'Per-person offline create receipts',
   shopping_members: 'Legacy approvals, superseded by household_members',
 };
@@ -54,6 +56,9 @@ const REVIEWED_DEFINER = {
   shopping_remove_past_item: 'Locks a finished list trip in the caller’s household before removing its item',
   shopping_save_item: 'Locks and writes only to the caller’s active trip',
   shopping_set_checked: 'Locks and checks items only in the caller’s active trip',
+  shopping_dictionary_capture: 'Trigger only; casts a vote from the item’s household',
+  shopping_dictionary_suggest: 'Only own votes, curated entries and thresholded names and categories',
+  shopping_dictionary_category: 'Only curated or thresholded categories for approved household members',
   home_bills_payers_view: 'Lists only the caller’s household payers; names only its current members',
   todo_archive: 'Uses the household- and owner-scoped task lock',
   todo_archive_done: 'Archives only done tasks on the chosen list in the caller’s household',

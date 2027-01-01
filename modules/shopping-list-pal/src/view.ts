@@ -50,7 +50,7 @@ export function renderShell(root: HTMLElement) {
               <input id="item-name" name="name" required maxlength="100" placeholder="e.g. Lemons" autocomplete="off" enterkeyhint="done">
               <button type="submit" class="primary" id="submit-item" aria-label="Add item">${icon('plus', 17)} <span>Add</span></button>
             </div>
-            <div id="item-suggestions" role="group" aria-label="Suggestions from past lists" hidden></div>
+            <div id="item-suggestions" role="group" aria-label="Product suggestions" hidden></div>
             <div class="form-actions">
               <button type="button" id="more" class="quiet" aria-expanded="false" aria-controls="details">${icon('settings', 16)} Quantity, variant &amp; category</button>
               <button type="button" id="cancel-edit" class="quiet" hidden>Cancel edit</button>
@@ -122,7 +122,7 @@ export function renderShell(root: HTMLElement) {
 
 export function renderSuggestions(el: HTMLElement, items: ItemDetails[]) {
   el.hidden = !items.length;
-  el.innerHTML = items.length ? `<p>From past lists</p><ul>${items.map((item, index) => {
+  el.innerHTML = items.length ? `<p>Suggested products</p><ul>${items.map((item, index) => {
     const details = [item.variant, item.quantity, categories[item.category].label].filter(Boolean).join(' · ');
     return `<li><button type="button" class="quiet" data-suggestion="${index}">
       <strong>${esc(item.name)}</strong><span class="variant">${esc(details)}</span>
