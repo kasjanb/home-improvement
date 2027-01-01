@@ -171,7 +171,7 @@ test('shopping trips, list writes and repeat suggestions stay in their household
     assert.deepEqual(h.leaks(afterB, [h.A, a, afterA.tripId, itemA, 'Private fennel']), []);
     assert.deepEqual(h.leaks(afterA, [h.B, b, afterB.tripId, itemB, 'Other home apples']), []);
 
-    // The pre-T2b spending RPC still creates a completed trip for a logged shop in "Our home".
+    // Logging a shop creates a completed trip in the caller's household.
     const logged = await h.one('a1', `
       with trip as (select gen_random_uuid() as id)
       select id, public.shopping_save_spend(id, 0, true, 'Corner shop', (now() at time zone 'Europe/London')::date,
@@ -221,6 +221,211 @@ test('existing shopping trips and items, including removals, are backfilled with
     for (const table of tables) {
       assert.deepEqual((await db.query(`select distinct household_id from ${table}`)).rows, [{ household_id: OUR_HOME }]);
     }
+  } finally {
+    await db.close();
+  }
+});
+
+test('spending, prices, receipts and reports stay in their household', async () => {
+  const h = await createHouseholds();
+  try {
+    const today = (await h.one(null, "select (now() at time zone 'Europe/London')::date::text as d")).d;
+    const save = (user, trip, revision, log, store, paid, lines) => h.one(user,
+      'select public.shopping_save_spend($1, $2, $3, $4, $5::date, $6, 0, true, $7::jsonb) as revision',
+      [trip, revision, log, store, today, paid, JSON.stringify(lines)]);
+    const receipt = (user, importId, trip, revision, log, store, lines) => h.one(user,
+      'select public.shopping_save_receipt($1, $2, $3, $4, $5, $6::date, null, 0, true, $7::jsonb) as revision',
+      [importId, trip, revision, log, store, today, JSON.stringify(lines)]);
+    const read = async user => ({
+      spending: (await h.one(user, 'select public.shopping_spending() as d')).d,
+      report: (await h.one(user, 'select public.shopping_report($1::date - 31, $1::date) as d', [today])).d,
+      context: (await h.one(user, "select public.shopping_receipt_context('Sainsbury''s') as d")).d,
+      tables: await h.sql(user, `select 'store' as t, id::text, name as label from public.shopping_stores
+        union all select 'product', id::text, name from public.shopping_products
+        union all select 'spend', trip_id::text, null from public.shopping_spend
+        union all select 'purchase', id::text, label from public.shopping_purchases
+        union all select 'alias', product_id::text, receipt_key from public.shopping_receipt_aliases order by 1, 2, 3`),
+    });
+
+    // "Our home" keeps its stores; a new household starts with none.
+    assert.deepEqual((await read('a1')).spending.stores, ["Sainsbury's", 'M&S']);
+    assert.deepEqual((await read('b1')).spending.stores, []);
+    await h.admin('select public.household_seed($1)', [h.B]);
+    assert.deepEqual((await read('b1')).spending.stores, []);
+
+    // A finishes a list and records its receipt, then logs a scanned shop.
+    const a = (await h.one('a1', 'select public.shopping_snapshot() as s')).s.tripId;
+    await h.sql('a1', "select public.shopping_save_item($1, null, 'Lemons', '2', 'Unwaxed', 'produce')", [a]);
+    const [{ id: lemons }] = (await h.one('a1', 'select public.shopping_snapshot() as s')).s.items;
+    await h.sql('a1', 'select public.shopping_finish($1, true)', [a]);
+    assert.equal((await save('a2', a, 0, false, "Sainsbury's", 900, [{ item_id: lemons, amount_pence: 130 }])).revision, 1);
+    const aLogged = randomUUID();
+    const aImport = randomUUID();
+    const aLines = [{ label: 'Secret saffron', category: 'other', receipt_label: 'JS SAFFRON', amount_pence: 700 }];
+    assert.equal((await receipt('a1', aImport, aLogged, 0, true, "Sainsbury's", aLines)).revision, 1);
+    const aProduct = (await h.one('a1', "select id from public.shopping_products where name = 'Secret saffron'")).id;
+    const aBefore = await read('a1');
+    assert.equal(aBefore.spending.week.spent_pence, 900 + 700);
+    assert.deepEqual(aBefore.context.aliases.map(alias => alias.name), ['Secret saffron']);
+
+    // B gets nothing of A's through tables or RPCs, and every write aimed at A's IDs fails as if they didn't exist.
+    const b = (await h.one('b1', 'select public.shopping_snapshot() as s')).s.tripId;
+    await h.sql('b1', "select public.shopping_save_item($1, null, 'Lemons', '', 'Unwaxed', 'produce')", [b]);
+    const [{ id: bLemons }] = (await h.one('b1', 'select public.shopping_snapshot() as s')).s.items;
+    await h.sql('b1', 'select public.shopping_finish($1, true)', [b]);
+    const foreign = [
+      [() => save('b1', a, 0, false, 'Corner shop', 100, []), 'SL006'],
+      [() => save('b1', a, 1, false, 'Corner shop', 100, []), 'SL006'],
+      [() => save('b2', aLogged, 0, true, 'Corner shop', 100, []), 'SL006'],
+      [() => save('b2', aLogged, 1, true, 'Corner shop', 100, []), 'SL006'],
+      [() => h.sql('b1', 'select public.shopping_delete_spend($1, 1)', [a]), 'SL006'],
+      [() => h.sql('b1', 'select public.shopping_delete_spend($1, 1)', [aLogged]), 'SL006'],
+      [() => receipt('b1', aImport, aLogged, 0, true, 'Corner shop', aLines), 'SL007'],
+      [() => receipt('b1', aImport, b, 0, false, 'Corner shop', aLines), 'SL007'],
+      [() => receipt('b2', randomUUID(), a, 1, false, 'Corner shop', aLines), 'SL006'],
+      [() => save('b1', b, 0, false, 'Corner shop', null, [{ item_id: lemons, amount_pence: 1 }]), 'SL003'],
+      [() => h.sql('b1', "select public.shopping_edit_past_item($1, $2, 'Pear', '', '', 'produce', true)", [a, lemons]), 'SL009'],
+    ];
+    for (const [write, code] of foreign) await assert.rejects(write(), { code });
+    assert.deepEqual(await read('a1'), aBefore);
+    assert.deepEqual((await h.one('b1', 'select public.shopping_trip_spend($1) as d', [a])).d, { lines: [] });
+    assert.deepEqual((await h.one('b1', 'select public.shopping_product_prices($1) as d', [aProduct])).d, { product: null, prices: [] });
+    assert.deepEqual(await h.sql('b1', 'select * from public.shopping_price_observations()'), []);
+    assert.deepEqual(await h.sql('b1', 'select * from public.shopping_trip_totals() where trip_id = any($1)', [[a, aLogged]]), []);
+    await assert.rejects(h.sql('b1', 'select * from public.shopping_receipt_imports'), { code: '42501' });
+    await assert.rejects(h.sql('b1', "insert into public.shopping_stores (name) values ('Sneaky')"), { code: '42501' });
+
+    // The same store and product names are separate rows in each household, and B's learning stays in B.
+    assert.equal((await save('b1', b, 0, false, "sainsbury's", null, [{ item_id: bLemons, amount_pence: 90 }])).revision, 1);
+    await receipt('b2', randomUUID(), randomUUID(), 0, true, "Sainsbury's",
+      [{ label: 'Secret saffron', category: 'other', receipt_label: 'JS SAFFRON', amount_pence: 650 }]);
+    const bAfter = await read('b1');
+    assert.deepEqual(bAfter.spending.stores, ["sainsbury's"]);
+    assert.equal(bAfter.spending.week.spent_pence, 90 + 650);
+    assert.deepEqual(bAfter.context.aliases.map(alias => alias.name), ['Secret saffron']);
+    assert.deepEqual(await h.admin(`select household_id = $1 as a, count(*)::int as n from public.shopping_stores
+      where lower(name) = 'sainsbury''s' group by 1 order by 1`, [h.A]), [{ a: false, n: 1 }, { a: true, n: 1 }]);
+    assert.equal((await h.one(null, "select count(distinct household_id)::int as n from public.shopping_products where name = 'Secret saffron'")).n, 2);
+    const aRows = aBefore.tables.map(row => row.id);
+    assert.deepEqual(h.leaks(bAfter, [h.A, a, aLogged, aImport, lemons, aProduct, ...aRows]), []);
+    assert.deepEqual(await read('a1'), aBefore);
+    assert.deepEqual(h.leaks(aBefore, [h.B, b, bLemons, ...bAfter.tables.map(row => row.id)]), []);
+    // The platform admin is in "Our home" and sees none of B's spending either.
+    assert.deepEqual(h.leaks(await read('a1'), [h.B, b, ...bAfter.tables.map(row => row.id)]), []);
+
+    // Editing past trips in "Our home" keeps its price history there.
+    await h.sql('a1', "select public.shopping_edit_past_item($1, $2, 'Lemons', '4', 'Unwaxed', 'produce', true)", [a, lemons]);
+    assert.equal((await h.one('a1', 'select public.shopping_trip_spend($1) as d', [a])).d.lines[0].label, 'Lemons');
+    await h.sql('a1', 'select public.shopping_remove_past_item($1, $2)', [a, lemons]);
+    assert.equal((await h.one('a1', 'select public.shopping_spending() as d')).d.week.spent_pence, 900 + 700);
+    assert.deepEqual((await read('b1')).tables, bAfter.tables);
+
+    // Forged rows can't point at another household's trip, store, product or item.
+    const bStore = bAfter.tables.find(row => row.t === 'store').id;
+    const bProduct = bAfter.tables.find(row => row.t === 'product' && row.label === 'Lemons').id;
+    const aNext = (await h.one('a1', 'select public.shopping_snapshot() as s')).s.tripId;
+    await assert.rejects(h.admin('insert into public.shopping_spend (household_id, trip_id, store_id, purchased_on) values ($1, $2, $3, now())',
+      [h.B, aNext, bStore]), { code: '23503' });
+    await assert.rejects(h.admin(`insert into public.shopping_purchases (household_id, trip_id, product_id, position, label, category, amount_pence)
+      values ($1, $2, $3, 9, 'x', 'other', 1)`, [h.B, b, aProduct]), { code: '23503' });
+    await assert.rejects(h.admin(`insert into public.shopping_purchases (household_id, trip_id, item_id, product_id, position, label, category, amount_pence)
+      values ($1, $2, $3, $4, 9, 'x', 'other', 1)`, [h.B, b, lemons, bProduct]), { code: '23503' });
+    await assert.rejects(h.admin("insert into public.shopping_receipt_aliases (household_id, store_id, receipt_key, product_id) values ($1, $2, 'X', $3)",
+      [h.B, bStore, aProduct]), { code: '23503' });
+
+    // Signed out, outsiders and disabled households get nothing.
+    for (const user of ['outsider']) {
+      await assert.rejects(save(user, b, 1, false, 'Corner shop', 1, []), { code: '42501' });
+      await assert.rejects(receipt(user, randomUUID(), b, 1, false, 'Corner shop', []), { code: '42501' });
+      assert.equal((await h.one(user, "select public.shopping_receipt_context('Sainsbury''s') as d")).d, null);
+      assert.deepEqual((await h.one(user, 'select public.shopping_spending() as d')).d.trips, []);
+    }
+    await h.admin('update public.households set disabled_at = now() where id = $1', [h.B]);
+    assert.deepEqual((await read('b1')).tables, []);
+  } finally {
+    await h.close();
+  }
+});
+
+test('scans stop at the whole-app daily cap and when a household turns scanning off', async () => {
+  const h = await createHouseholds();
+  try {
+    await h.admin('create role service_role');
+    await h.admin('grant execute on function public.shopping_scan_refund(uuid, date, text) to service_role');
+    const reserve = (user, kind = 'receipt') => h.one(user, 'select public.shopping_scan_reserve($1) as r', [kind]).then(row => row.r);
+    await h.admin('update public.platform_settings set daily_receipt_scan_cap = 2, daily_card_scan_cap = 1 where singleton');
+
+    assert.equal((await reserve('a1')).left, 19);
+    const second = await reserve('b1');
+    assert.equal(second.left, 19);
+    await assert.rejects(reserve('b2'), { code: 'SL010', message: /receipt scan limit/ });
+    await assert.rejects(reserve('a2'), { code: 'SL010' });
+    // A rejected reservation isn't counted, and a refunded failed read frees room under the cap.
+    assert.equal((await h.one(null, "select sum(scans)::int as n from public.shopping_scan_usage where kind = 'receipt'")).n, 2);
+    await h.as(null);
+    await h.db.exec('set role service_role');
+    assert.equal((await h.db.query('select public.shopping_scan_refund($1, $2, $3) as ok', [second.user, second.day, 'receipt'])).rows[0].ok, true);
+    assert.equal((await reserve('b2')).left, 19);
+    assert.equal((await reserve('a1', 'recipe_card')).left, 49);
+    await assert.rejects(reserve('b1', 'recipe_card'), { code: 'SL010', message: /card scan limit/ });
+    await assert.rejects(h.sql('b1', "select public.shopping_scan_allowance('receipt')"), { code: 'SL010' });
+
+    // Per-person limits still apply under a generous cap.
+    await h.admin('update public.platform_settings set daily_receipt_scan_cap = 1000 where singleton');
+    for (let n = 0; n < 19; n++) await reserve('a1');
+    await assert.rejects(reserve('a1'), { code: 'SL008' });
+
+    // The household switch turns scanning off for B only.
+    await h.admin('update public.households set scans_enabled = false where id = $1', [h.B]);
+    await assert.rejects(reserve('b1'), { code: 'SL011' });
+    await assert.rejects(reserve('b2', 'recipe_card'), { code: 'SL011' });
+    assert.equal((await reserve('a2')).left, 19);
+    await assert.rejects(reserve('outsider'), { code: '42501' });
+  } finally {
+    await h.close();
+  }
+});
+
+test('existing spending, prices and receipt names are backfilled into "Our home" without changes', async () => {
+  const db = new PGlite();
+  try {
+    await supabaseShell(db);
+    const migration = (await migrationFiles()).find(name => name.endsWith('_households_shopping_spending.sql'));
+    assert.ok(migration);
+    const number = Number(migration.slice(0, 3));
+    await applyMigrations(db, { before: number });
+    await db.exec(`
+      with trip as (insert into public.shopping_trips (household_id, completed_at) values ('${OUR_HOME}', now()) returning id),
+      item as (insert into public.shopping_items (household_id, trip_id, name, category, checked)
+        select '${OUR_HOME}', id, 'Lemons', 'produce', true from trip returning id, trip_id),
+      store as (select id from public.shopping_stores where name = 'M&S'),
+      product as (insert into public.shopping_products (name, category) values ('Lemons', 'produce') returning id),
+      spend as (insert into public.shopping_spend (trip_id, store_id, purchased_on, paid_pence)
+        select trip.id, store.id, current_date, 130 from trip, store returning trip_id),
+      purchase as (insert into public.shopping_purchases (trip_id, item_id, product_id, position, label, category, amount_pence)
+        select spend.trip_id, item.id, product.id, 1, 'Lemons', 'produce', 130 from spend, item, product returning id),
+      alias as (insert into public.shopping_receipt_aliases (store_id, receipt_key, product_id)
+        select store.id, 'LEMONS', product.id from store, product returning store_id)
+      insert into public.shopping_receipt_imports (id, trip_id, revision) select gen_random_uuid(), id, 1 from trip;
+    `);
+    const tables = ['shopping_stores', 'shopping_products', 'shopping_spend', 'shopping_purchases',
+      'shopping_receipt_aliases', 'shopping_receipt_imports'];
+    const rows = async () => Promise.all(tables.map(async table =>
+      (await db.query(`select to_jsonb(t) - 'household_id' as data from public.${table} t order by 1`)).rows));
+    const before = await rows();
+    assert.ok(before.every(table => table.length > 0));
+    await applyMigrations(db, { from: number, before: number + 1 });
+    assert.deepEqual(await rows(), before);
+    for (const table of tables) {
+      assert.deepEqual((await db.query(`select distinct household_id from public.${table}`)).rows, [{ household_id: OUR_HOME }]);
+    }
+
+    // Supabase rejects UPDATE/DELETE without WHERE on API requests; PGlite doesn't, so check every shopping function.
+    await applyMigrations(db, { from: number + 1 });
+    const unsafe = (await db.query(`select proname, prosrc from pg_proc where pronamespace = 'public'::regnamespace and proname like 'shopping%'`)).rows
+      .flatMap(({ proname, prosrc }) => (prosrc.match(/\b(update\s+public\.\w+\s+set|delete\s+from)\b[^;]*/gi) ?? [])
+        .filter(statement => !/\bwhere\b/i.test(statement)).map(statement => `${proname}: ${statement.trim()}`));
+    assert.deepEqual(unsafe, []);
   } finally {
     await db.close();
   }

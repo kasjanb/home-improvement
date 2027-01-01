@@ -86,7 +86,7 @@ test('reads a receipt with only the photos sent to Gemini and returns cleaned li
   }
 });
 
-test('refuses before calling Gemini when signed out, not configured, not a member or over the daily limit', async () => {
+test('refuses before calling Gemini when signed out, not configured, not a member, over a daily limit or turned off', async () => {
   const cases = [
     [scan({ images: [photo] }, { authorization: '' }), env, {}, 401, 'signed_out', 0],
     [scan({ images: [photo] }), { ...env, GEMINI_API_KEY: '' }, {}, 503, 'not_configured', 0],
@@ -97,6 +97,8 @@ test('refuses before calling Gemini when signed out, not configured, not a membe
     [scan({ images: [photo] }), env, { allowance: { status: 403, body: { code: '42501', message: 'Household access is required' } } }, 403, 'not_member', 1],
     [scan({ images: [photo] }), env, { allowance: { status: 401, body: { code: 'PGRST301', message: 'JWT expired' } } }, 401, 'signed_out', 1],
     [scan({ images: [photo] }), env, { allowance: { status: 400, body: { code: 'SL008', message: 'Today’s receipt scans are used up.' } } }, 429, 'daily_limit', 1],
+    [scan({ images: [photo] }), env, { allowance: { status: 400, body: { code: 'SL010', message: 'Home Hub has reached today’s receipt scan limit.' } } }, 429, 'app_daily_limit', 1],
+    [scan({ images: [photo] }), env, { allowance: { status: 400, body: { code: 'SL011', message: 'Scanning is turned off for your household.' } } }, 403, 'scans_off', 1],
     [scan({ images: [photo] }), env, { allowance: { status: 404, body: { code: 'PGRST202', message: 'missing' } } }, 503, 'migration_missing', 1],
   ];
   for (const [request, environment, options, status, code, fetches] of cases) {

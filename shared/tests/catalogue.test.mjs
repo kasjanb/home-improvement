@@ -10,12 +10,6 @@ import { createHouseholds } from './households.mjs';
 
 // Tables whose rows belong to a household: household_id not null, and every policy uses current_household_id().
 const PENDING_TABLES = {
-  shopping_stores: 'T2b',
-  shopping_products: 'T2b',
-  shopping_spend: 'T2b',
-  shopping_purchases: 'T2b',
-  shopping_receipt_aliases: 'T2b',
-  shopping_receipt_imports: 'T2b',
 };
 
 // Tables that aren't household-scoped by design. Clients get no table privileges at all; access is through RPCs.
@@ -50,11 +44,17 @@ const REVIEWED_DEFINER = {
   display_name: 'Not granted to clients; callers must limit whom they name',
   household_seed: 'Not granted to clients',
   platform_audit: 'Not granted to clients',
+  shopping_delete_spend: 'Locks a finished trip in the caller’s household and deletes only its spending',
   shopping_edit_past_item: 'Locks a finished list trip in the caller’s household before updating its item and price',
   shopping_finish: 'Locks and finishes only the caller’s active trip and opens its replacement in the same household',
   shopping_remove_item: 'Locks and removes from the caller’s active trip only',
   shopping_remove_past_item: 'Locks a finished list trip in the caller’s household before removing its item',
   shopping_save_item: 'Locks and writes only to the caller’s active trip',
+  shopping_save_receipt: 'Import IDs from another household are rejected; saves through shopping_save_spend',
+  shopping_save_spend: 'Client trip IDs are locked within the caller’s household; stores, products and lines are written there',
+  shopping_scan_allowance: 'Legacy wrapper around shopping_scan_reserve',
+  shopping_scan_refund: 'Service role only; gives back one per-person scan',
+  shopping_scan_reserve: 'Uses the caller’s own per-person allowance after the household switch and whole-app cap',
   shopping_set_checked: 'Locks and checks items only in the caller’s active trip',
   shopping_dictionary_capture: 'Trigger only; casts a vote from the item’s household',
   shopping_dictionary_suggest: 'Only own votes, curated entries and thresholded names and categories',
@@ -88,12 +88,6 @@ const REVIEWED_DEFINER = {
 };
 
 const PENDING_DEFINER = {
-  shopping_delete_spend: 'T2b',
-  shopping_save_receipt: 'T2b',
-  shopping_save_spend: 'T2b',
-  shopping_scan_allowance: 'T2b',
-  shopping_scan_refund: 'T2b',
-  shopping_scan_reserve: 'T2b',
 };
 
 // Functions that may check platform_is_admin(). It must never open household module data (plan 2.7).

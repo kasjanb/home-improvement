@@ -336,6 +336,14 @@ async function useAllowance(request: Request, env: Env, fetcher: Fetch, kind: Sc
     throw new Failure(429, 'daily_limit', card ? 'Today’s 50 card scans are used up. Type the recipe instead, or scan again tomorrow.'
       : 'Today’s 20 receipt scans are used up. Type the prices instead, or scan again tomorrow.');
   }
+  if (problem.code === 'SL010') {
+    throw new Failure(429, 'app_daily_limit', card ? 'Home Hub has reached today’s card scan limit. Type the recipe instead, or scan again tomorrow.'
+      : 'Home Hub has reached today’s receipt scan limit. Type the prices instead, or scan again tomorrow.');
+  }
+  if (problem.code === 'SL011') {
+    throw new Failure(403, 'scans_off', card ? 'Card scanning is turned off for your household. Type the recipe instead.'
+      : 'Receipt scanning is turned off for your household. Type the prices instead.');
+  }
   if (problem.code === 'PGRST202' || problem.code === '42883') {
     throw new Failure(503, 'migration_missing', card ? 'Card scanning needs its database update (migration 016).'
       : 'Receipt scanning needs its database update (migration 016).');

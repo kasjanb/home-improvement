@@ -40,7 +40,7 @@ test('existing payers, categories and bills all move to "Our home" unchanged, an
       assert.deepEqual((await db.query(`select distinct household_id from public.${table}`)).rows, [{ household_id: OUR_HOME }]);
     }
 
-    await applyMigrations(db, { from: payersNumber });
+    await applyMigrations(db, { from: payersNumber, before: payersNumber + 1 });
     const after = await snapshot();
     assert.deepEqual(after.categories, before.categories);
     assert.deepEqual(after.bills, before.bills);
@@ -58,7 +58,7 @@ test('existing payers, categories and bills all move to "Our home" unchanged, an
     assert.deepEqual(names(after.payers), ['Ben 2', 'Joint', 'Kasjan', 'Someone', 'ben']);
 
     // Running it again adds nothing.
-    await applyMigrations(db, { from: payersNumber });
+    await applyMigrations(db, { from: payersNumber, before: payersNumber + 1 });
     assert.deepEqual(await snapshot(), after);
   } finally {
     await db.close();
