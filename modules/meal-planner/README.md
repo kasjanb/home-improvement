@@ -1,6 +1,6 @@
 # Meal Planner
 
-Open **Meal Planner** in [Home Hub](https://kasjanb.github.io/home-improvement/#/meal-planner). Both approved household members can add, edit and delete recipes. Record servings, list ingredients, and use **Move up** or **Move down** to reorder the cooking steps. Servings are a note; changing them does not scale quantities.
+Open **Meal Planner** in [Home Hub](https://kasjanb.github.io/home-improvement/#/meal-planner). Recipes are shared with every household on Home Hub. Anyone in your household can add recipes, and edit or delete the ones your household added. Another household's recipe shows **Added by** with that household's name (never a person's) and has no Edit or Delete. Deleting hides a recipe from everyone but keeps it, so the platform admin can restore it; nothing is removed for good unless the admin purges recipes deleted more than 90 days ago. Record servings, list ingredients, and use **Move up** or **Move down** to reorder the cooking steps. Servings are a note; changing them does not scale quantities.
 
 **Scan a card.** Tap **Scan a card**, take or choose up to three photos (front and back of a Gousto card), and tap **Read card**. Google Gemini reads the title, servings, ingredients and steps into the recipe editor as an unsaved draft. Check each line against the card, fix anything wrong, then tap **Save recipe**. Nothing is saved without that step. Drafts use the 2-person amounts: the printed list on older cards ("Double for 4 people") or the x2 column on newer cards. Items from the card's **You need** line, such as salt and oil, are added too, so untick them when sending ingredients to the shopping list if you already have them.
 
@@ -10,4 +10,11 @@ Open a recipe, tick the ingredients you need, and tap **Add to Shopping List Pal
 
 ## Set up the database
 
-The [012 — Meal Planner migration](../../supabase/migrations/012_meal_planner.sql) applies automatically: merging it to `main` runs **Actions → Supabase migrations** (see [Database migrations](../../README.md#database-migrations)). Existing Google sign-in and household approvals still apply. Scanning needs no extra setup: the function deploys from `main` in the same workflow and uses the existing Gemini secret.
+The [012 — Meal Planner migration](../../supabase/migrations/012_meal_planner.sql) applies automatically: merging it to `main` runs **Actions → Supabase migrations** (see [Database migrations](../../README.md#database-migrations)). Existing Google sign-in and household approvals still apply. [026 — Shared recipes across households](../../supabase/migrations/026_meal_planner_households.sql) records which household added each recipe (existing ones belong to "Our home"), makes deletes soft and adds the platform admin's recipe RPCs for the Admin menu:
+
+- `platform_recipes(p_include_deleted)` lists recipes with their household name, `deleted_at` and `purgeable` (deleted more than 90 days ago).
+- `platform_update_recipe(p_recipe, p_details)` edits any live recipe; `p_details` holds any of `title`, `servings`, `ingredients` and `steps`.
+- `platform_delete_recipe(p_recipe)` and `platform_restore_recipe(p_recipe)` soft-delete and restore.
+- `platform_purge_recipes()` permanently removes only recipes deleted more than 90 days ago and returns how many.
+
+Each needs a platform admin with a live session, and every change is written to the audit log. Members use `meal_planner_delete_recipe(p_recipe)` and `meal_planner_recipe_credits()`. Scanning needs no extra setup: the function deploys from `main` in the same workflow and uses the existing Gemini secret.

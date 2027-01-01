@@ -16,7 +16,6 @@ const PENDING_TABLES = {
   shopping_purchases: 'T2b',
   shopping_receipt_aliases: 'T2b',
   shopping_receipt_imports: 'T2b',
-  meal_planner_recipes: 'T7',
 };
 
 // Tables that aren't household-scoped by design. Clients get no table privileges at all; access is through RPCs.
@@ -34,8 +33,10 @@ const RPC_ONLY_TABLES = {
   shopping_members: 'Legacy approvals, superseded by household_members',
 };
 
-// Shared tables that clients read directly, each with its reviewed rule. T7 adds recipes here.
-const SHARED_TABLES = {};
+// Shared tables that clients read directly, each with its reviewed rule.
+const SHARED_TABLES = {
+  meal_planner_recipes: 'Recipes are shared by every household; only the adding household edits or soft-deletes them (meal-planner tests)',
+};
 
 // Security definer functions reviewed for household scoping, with the reason each is safe.
 const REVIEWED_DEFINER = {
@@ -65,6 +66,8 @@ const REVIEWED_DEFINER = {
   todo_save_task: 'Both overloads create in the caller’s household and use the scoped task lock for edits',
   todo_set_done: 'Uses the household- and owner-scoped task lock',
   todo_snapshot: 'Tasks, history and people are limited to the caller’s household',
+  meal_planner_delete_recipe: 'Soft-deletes only a recipe the caller’s household added',
+  meal_planner_recipe_credits: 'Shared recipes with their adding household’s name only',
 };
 
 const PENDING_DEFINER = {
@@ -77,7 +80,11 @@ const PENDING_DEFINER = {
 };
 
 // Functions that may check platform_is_admin(). It must never open household module data (plan 2.7).
-const PLATFORM_RPCS = new Set(['platform_is_admin']);
+// Recipes are shared by design, so the recipe admin RPCs open no household's data.
+const PLATFORM_RPCS = new Set([
+  'platform_is_admin',
+  'platform_recipes', 'platform_update_recipe', 'platform_delete_recipe', 'platform_restore_recipe', 'platform_purge_recipes',
+]);
 
 // Direct table writes clients may make, all under RLS. Anything else goes through RPCs.
 const CLIENT_WRITES = {
@@ -86,7 +93,7 @@ const CLIENT_WRITES = {
   home_bills_categories: 'DELETE,INSERT,UPDATE',
   home_bills_payers: 'INSERT',
   important_dates: 'DELETE,INSERT,UPDATE',
-  meal_planner_recipes: 'DELETE,INSERT,UPDATE',
+  meal_planner_recipes: 'INSERT,UPDATE',
 };
 
 // Functions anyone (including signed-out requests) may run: pure helpers that read no tables.

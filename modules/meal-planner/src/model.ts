@@ -17,4 +17,6 @@ export interface RecipeDetails {
 
 export interface Recipe extends RecipeDetails {
   id: string;
+  /** The adding household's name, set only for another household's recipe, which is read-only here. */
+  addedBy?: string;
 }

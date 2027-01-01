@@ -18,6 +18,7 @@ const sample: Recipe = {
 async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item[] = []) {
   const state = {
     recipes, items, tripId: 'trip-1', failItem: '', failRecipe: false, schemaReady: true,
+    credits: [] as { id: string; household_name: string; mine: boolean }[],
     scans: [] as { kind: string; images: { mime_type: string; data: string }[] }[],
     scanReply: { status: 200, body: {} as unknown },
   };
@@ -44,6 +45,13 @@ async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item
       state.scans.push(request.postDataJSON());
       return reply(state.scanReply.body, state.scanReply.status);
     }
+    if (name === 'meal_planner_recipe_credits') return reply(state.credits);
+    if (name === 'meal_planner_delete_recipe') {
+      const index = recipes.findIndex(recipe => recipe.id === request.postDataJSON().p_recipe);
+      if (index < 0) return reply({ code: 'MP001', message: 'This recipe is no longer available' }, 400);
+      recipes.splice(index, 1);
+      return reply(null);
+    }
     if (name === 'meal_planner_recipes') {
       if (!state.schemaReady) return reply({ code: 'PGRST205', message: 'Table not found' }, 404);
       if (verb === 'GET') return reply(recipes);
@@ -61,7 +69,6 @@ async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item
         Object.assign(recipes[index], request.postDataJSON());
         return reply([recipes[index]]);
       }
-      if (verb === 'DELETE') return reply(recipes.splice(index, 1));
     }
     if (name === 'shopping_snapshot') return reply({ member: true, tripId: state.tripId, items, history: [] });
     if (name === 'shopping_save_item') {
@@ -119,6 +126,27 @@ test('creates a recipe, keeps a failed draft, edits and reorders steps, then del
   await page.getByRole('dialog').getByRole('button', { name: 'Delete recipe' }).click();
   await expect(page.getByText('No recipes yet.', { exact: false })).toBeVisible();
   expect(state.recipes).toEqual([]);
+});
+
+test('shows who added another household’s recipe, without Edit or Delete', async ({ context, page }) => {
+  const shared = { ...sample, id: 'shared', title: 'Borrowed curry' };
+  const state = await stub(context, [sample, shared]);
+  state.credits = [
+    { id: sample.id, household_name: 'Our home', mine: true },
+    { id: shared.id, household_name: 'Other home', mine: false },
+  ];
+  await page.goto('./#/meal-planner');
+  await page.getByRole('button', { name: 'Open Borrowed curry' }).click();
+  await expect(page.getByRole('heading', { name: 'Borrowed curry' })).toBeVisible();
+  await expect(page.getByText('Added by Other home')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Edit recipe' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Delete recipe' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Add to Shopping List Pal' })).toBeVisible();
+  await page.getByRole('button', { name: 'Back to recipes' }).click();
+  await page.getByRole('button', { name: `Open ${sample.title}` }).click();
+  await expect(page.getByRole('button', { name: 'Edit recipe' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete recipe' })).toBeVisible();
+  await expect(page.getByText(/Added by/)).toHaveCount(0);
 });
 
 test('skips duplicates, categorises shopping ingredients and retries just the unfinished selection', async ({ context, page }) => {

@@ -56,18 +56,15 @@ test('only approved household accounts share validated recipes and preserve step
     await as(outsider);
     assert.deepEqual((await load()).rows, []);
     await assert.rejects(add(), { code: '42501' });
-    for (const statement of [
-      'update public.meal_planner_recipes set servings = 1 where id = $1 returning id',
-      'delete from public.meal_planner_recipes where id = $1 returning id',
-    ]) {
-      assert.equal((await db.query(statement, [id])).rows.length, 0);
-    }
+    assert.equal((await db.query('update public.meal_planner_recipes set servings = 1 where id = $1 returning id', [id])).rows.length, 0);
+    await assert.rejects(db.query('delete from public.meal_planner_recipes where id = $1', [id]), { code: '42501' });
+    await assert.rejects(db.query('select public.meal_planner_delete_recipe($1)', [id]), { code: '42501' });
     await db.exec('reset role; set role anon');
     await assert.rejects(load(), { code: '42501' });
 
     await as(alice);
     assert.deepEqual((await load()).rows, [{ title: 'Fresh pasta', servings: 2, ingredients, steps: reversed }]);
-    await db.query('delete from public.meal_planner_recipes where id = $1', [id]);
+    await db.query('select public.meal_planner_delete_recipe($1)', [id]);
     assert.deepEqual((await load()).rows, []);
   } finally {
     await db.close();

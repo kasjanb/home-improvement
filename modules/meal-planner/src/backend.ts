@@ -22,9 +22,27 @@ export async function loadRecipes(client: SupabaseClient): Promise<Recipe[]> {
       .range(offset, offset + pageSize - 1).returns<Recipe[]>();
     if (error) throw new MealError(error.message, error.code);
     rows.push(...data);
-    if (data.length < pageSize) return rows.sort((a, b) => a.title.localeCompare(b.title, 'en-GB'));
+    if (data.length < pageSize) break;
   }
+
+  const credits = await client.rpc('meal_planner_recipe_credits');
+  // Before the households migration there are no credits: every recipe is the household's own.
+  if (credits.error && !missingFunction(credits.error.code)) throw new MealError(credits.error.message, credits.error.code);
+  const others = new Map(((credits.data ?? []) as Credit[]).filter(credit => !credit.mine).map(credit => [credit.id, credit.household_name]));
+  for (const row of rows) {
+    const household = others.get(row.id);
+    if (household !== undefined) row.addedBy = household;
+  }
+  return rows.sort((a, b) => a.title.localeCompare(b.title, 'en-GB'));
 }
+
+interface Credit {
+  id: string;
+  household_name: string;
+  mine: boolean;
+}
+
+const missingFunction = (code?: string) => code === 'PGRST202' || code === '42883';
 
 export async function saveRecipe(client: SupabaseClient, id: string | null, details: RecipeDetails): Promise<Recipe> {
   const table = client.from(recipes);
@@ -36,7 +54,8 @@ export async function saveRecipe(client: SupabaseClient, id: string | null, deta
 }
 
 export async function removeRecipe(client: SupabaseClient, id: string): Promise<void> {
-  const { data, error } = await client.from(recipes).delete().eq('id', id).select('id').maybeSingle();
+  // A soft delete: the recipe is hidden, and the platform admin can restore it.
+  const { error } = await client.rpc('meal_planner_delete_recipe', { p_recipe: id });
+  if (error?.code === 'MP001') throw new MealError('This recipe is no longer available.', 'missing');
   if (error) throw new MealError(error.message, error.code);
-  if (!data) throw new MealError('This recipe is no longer available.', 'missing');
 }

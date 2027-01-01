@@ -4,6 +4,7 @@
 
 - Add a recipe, edit an ingredient and a cooking step, then reorder the steps and reopen it.
 - Confirm both approved household members can view and update the same recipe.
+- Delete a recipe, then check it's gone for everyone and that the platform admin can still restore it.
 - Tick a few ingredients and check the active shopping list for quantities, variants, suggested aisles and skipped duplicates.
 - Check dark mode, the quick-switch menu, offline messaging and delete confirmation.
 - Card scans have their own 50-a-day allowance, separate from the 20 receipt scans. A read that times out or fails on Gemini's side is given back; a card with no recipe found, or a photo Gemini rejects, still counts so bad uploads can't make unlimited calls.

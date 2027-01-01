@@ -113,16 +113,21 @@ export function renderDetail(container: HTMLElement, recipe: Recipe, actions: {
 }) {
   const back = button('Back to recipes');
   back.onclick = actions.back;
-  const edit = button('Edit recipe');
-  edit.onclick = actions.edit;
-  const remove = button('Delete recipe');
-  remove.onclick = actions.remove;
   const toolbar = element('div', undefined, 'meal-toolbar meal-detail-toolbar');
-  toolbar.append(back, edit, remove);
+  toolbar.append(back);
+  // Only the household that added a recipe can edit or delete it.
+  if (recipe.addedBy === undefined) {
+    const edit = button('Edit recipe');
+    edit.onclick = actions.edit;
+    const remove = button('Delete recipe');
+    remove.onclick = actions.remove;
+    toolbar.append(edit, remove);
+  }
   const title = element('h2', recipe.title);
   title.tabIndex = -1;
   const summary = element('header', undefined, 'meal-card meal-summary');
   summary.append(element('p', `Serves ${recipe.servings}`, 'meal-muted'), title);
+  if (recipe.addedBy !== undefined) summary.append(element('p', `Added by ${recipe.addedBy}`, 'meal-muted'));
 
   const ingredients = element('section', undefined, 'meal-card');
   const ingredientsTitle = element('h3', 'Ingredients');
