@@ -35,10 +35,13 @@ async function backend(context: BrowserContext, startingBills: Bill[] = [], opti
     if (url.pathname === '/auth/v1/user') return reply(authUser);
     if (table === 'household_session') return reply({ member: true, remaining_ms: 28_800_000 });
     if (table === 'household_is_member') return reply(true);
+    if (table === 'home_bills_payers_view') {
+      if (!options.schemaReady) return reply({ code: 'PGRST202', message: 'Function not found' }, 404);
+      return reply(payers);
+    }
     if (table === 'home_bills_payers' || table === 'home_bills_bills' || table === 'home_bills_categories') {
       if (!options.schemaReady) return reply({ code: 'PGRST205', message: 'Table not found' }, 404);
       if (table === 'home_bills_payers') {
-        if (verb === 'GET') return reply(payers);
         if (verb === 'POST') {
           const name = request.postDataJSON().name as string;
           if (payers.some(payer => payer.name.toLowerCase() === name.toLowerCase())) {

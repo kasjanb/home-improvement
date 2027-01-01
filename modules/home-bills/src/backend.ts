@@ -22,6 +22,13 @@ async function list<T>(client: SupabaseClient, table: string, columns: string): 
   }
 }
 
+// Payers linked to a member are labelled with that member's preferred name, which only the database can read.
+async function payerLabels(client: SupabaseClient): Promise<Payer[]> {
+  const { data, error } = await client.rpc('home_bills_payers_view');
+  if (error) throw new BillsError(error.message, error.code);
+  return (data ?? []) as Payer[];
+}
+
 export async function loadBills(client: SupabaseClient): Promise<Snapshot> {
   const { data, error } = await client.rpc('household_is_member');
   if (error) throw new BillsError(error.message, error.code);
@@ -29,7 +36,7 @@ export async function loadBills(client: SupabaseClient): Promise<Snapshot> {
   const [bills, payers, categories] = await Promise.all([
     list<Bill>(client, billsTable,
       'id,name,amount_pence,category_id,payer_id,payment_day,payment_month,reminder_kind,reminder_date,renewal_month,skipped_months,plan_start,plan_end,archived_at'),
-    list<Payer>(client, payersTable, 'id,name'),
+    payerLabels(client),
     list<Category>(client, categoriesTable, 'id,name'),
   ]);
   const byName = (a: Category, b: Category) => a.name.localeCompare(b.name, 'en-GB');

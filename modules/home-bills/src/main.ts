@@ -91,7 +91,7 @@ export function mount(root: HTMLElement, session: ModuleSession): MountedModule 
       console.error('Loading Home Bills failed', error);
       const code = error instanceof BillsError ? error.code : undefined;
       if (code === 'unapproved') gate('An approved Home Hub account is required to view Home Bills.');
-      else if (code === 'PGRST205' || code === '42P01' || code === '42703') gate('Home Bills isn’t set up yet. Try again once the database update is deployed.', true);
+      else if (code === 'PGRST205' || code === 'PGRST202' || code === '42P01' || code === '42703') gate('Home Bills isn’t set up yet. Try again once the database update is deployed.', true);
       else gate('Couldn’t load Home Bills. Check your connection and try again.', true);
     }
   }

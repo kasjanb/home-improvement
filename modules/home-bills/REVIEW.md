@@ -12,7 +12,7 @@
 - Quarterly or other billing frequencies.
 - Push reminders.
 - Monthly calendar of when payments go out, with an optional payment day for irregular bills.
-- Separate households or module-specific sharing before inviting people who should not see the current bills.
+- A way to link the existing "Our home" payers to their members, so they show preferred names too.
 
 ## Features to remove or improve
 

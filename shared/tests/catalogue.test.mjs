@@ -18,9 +18,6 @@ const PENDING_TABLES = {
   shopping_receipt_imports: 'T2b',
   todo_tasks: 'T3',
   todo_household: 'T3',
-  home_bills_payers: 'T4',
-  home_bills_categories: 'T4',
-  home_bills_bills: 'T4',
   meal_planner_recipes: 'T7',
 };
 
@@ -58,6 +55,7 @@ const REVIEWED_DEFINER = {
   shopping_remove_past_item: 'Locks a finished list trip in the caller’s household before removing its item',
   shopping_save_item: 'Locks and writes only to the caller’s active trip',
   shopping_set_checked: 'Locks and checks items only in the caller’s active trip',
+  home_bills_payers_view: 'Lists only the caller’s household payers; names only its current members',
 };
 
 const PENDING_DEFINER = {
