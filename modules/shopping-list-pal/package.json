@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:db": "node --test tests/schema.test.mjs tests/receipt-match.test.mjs tests/scan-function.test.mjs"
+    "test:db": "node --test --test-reporter=dot tests/schema.test.mjs tests/receipt-match.test.mjs tests/scan-function.test.mjs"
   },
   "dependencies": {
     "@home-improvement/shared": "*"

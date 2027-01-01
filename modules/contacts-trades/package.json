@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "test:db": "node --test tests/schema.test.mjs"
+    "test:db": "node --test --test-reporter=dot tests/schema.test.mjs"
   },
   "dependencies": {
     "@home-improvement/shared": "*"

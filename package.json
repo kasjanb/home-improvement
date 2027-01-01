@@ -8,6 +8,7 @@
   ],
   "scripts": {
     "test:browser": "npm test -w hub --",
+    "check:guides": "node scripts/check-guides.mjs",
     "build:pages": "npm run build -w hub && node scripts/assemble-pages.mjs"
   },
   "overrides": {

@@ -23,6 +23,10 @@ The Supabase `scan-receipt` Edge Function uses Gemini for receipts and recipe ca
 - Full suite before shipping: `npm run test:db --workspaces --if-present && npm test -w hub`.
 - Production build: `npm run build:pages` (writes `site-build/`).
 
+Test output is quiet by default (dot reporters: failures plus a summary). For
+full output add `-- --test-reporter=spec` (DB) or `-- --reporter=list` (browser).
+`npm run check:guides` fails on guide paths or npm scripts that don't exist (runs in CI).
+
 Run only the changed area's tests while working. Browser selectors are relative
 to the repository; for example, `npm run test:browser -- modules/todo/tests`.
 Use no selector only when you intend to run every browser test.
@@ -59,6 +63,8 @@ script for `scan-receipt` and Meal Planner's for recipe-card behavior.
 - Read the matching [area guide](instructions/) for its file map, DB ownership, scoped test files and Decisions list.
 - Don't re-ask recorded decisions. Put ideas in the module's `REVIEW.md` (shell ideas in `hub/REVIEW.md`).
 - Add a feature module in its own folder and register it in `hub/src/modules.ts`; keep styles scoped.
+- If a guide and the code disagree, trust the code and fix the guide in the same change.
+- Only one session at a time should change the database (migrations, schema, Edge Functions).
 - Update the relevant instructions in the same commit when structure, commands, rules or decisions change.
 - Run the full suite once before shipping. Once it passes, ship straight to `main`.
 - Confirm **Home Improvement Pages** succeeds after pushing app or package changes.

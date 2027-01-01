@@ -7,8 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test:db": "node --test tests/*.test.mjs",
-    "test": "playwright test"
+    "test:db": "node --test --test-reporter=dot tests/*.test.mjs",
+    "test": "playwright test --reporter=dot"
   },
   "dependencies": {
     "@home-improvement/shared": "*"
