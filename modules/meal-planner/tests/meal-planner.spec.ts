@@ -40,6 +40,7 @@ async function stub(context: BrowserContext, recipes: Recipe[] = [], items: Item
     if (verb === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.pathname === '/auth/v1/user') return reply(authUser);
     if (name === 'household_session') return reply({ member: true, remaining_ms: 28_800_000 });
+    if (name === 'household_context') return reply(householdContext(user, true));
     if (name === 'household_is_member') return reply(true);
     if (url.pathname === '/functions/v1/scan-receipt') {
       state.scans.push(request.postDataJSON());
@@ -293,3 +294,4 @@ test('scans a card photo into an unsaved draft that is saved only after review',
   await expect(page.getByRole('heading', { name: 'Sticky Teriyaki Salmon' })).toBeVisible();
   expect(state.recipes.map(({ title, servings, ingredients }) => [title, servings, ingredients.length])).toEqual([['Sticky Teriyaki Salmon', 4, 2]]);
 });
+import { householdContext } from '../../../hub/tests/mock-household';

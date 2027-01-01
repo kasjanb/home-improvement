@@ -71,7 +71,11 @@ When a module moves to households, it follows the pattern in the plan: a not-nul
 
 #### Onboarding, Settings and Admin RPCs
 
-[027 — Households onboarding](supabase/migrations/027_households_onboarding.sql) adds the RPCs behind the join screen, Settings and the Admin menu. The screens come later. Each one needs a live session (under eight hours) and writes every change to `platform_audit_log`. [`shared/tests/onboarding.test.mjs`](shared/tests/onboarding.test.mjs) tests them.
+[027 — Households onboarding](supabase/migrations/027_households_onboarding.sql) adds the RPCs behind the join screen, Settings and the Admin menu. Each one needs a live session (under eight hours) and writes every change to `platform_audit_log`. [`shared/tests/onboarding.test.mjs`](shared/tests/onboarding.test.mjs) tests them.
+
+Open an invite link in Home Hub and sign in with Google to join or create a household. **Settings** in the Home Hub menu lets you set your preferred name and leave. Household owners can also rename their household, manage members and create or revoke single-use member invites. Copy or share new links when they appear; the app cannot retrieve a link again. The Hub clears cached module data and unsynced changes when your household membership changes.
+
+The platform admin sees an **Admin** menu for household membership, scanning, owner invites, platform settings, audit history and deleted shared recipes. It does not provide access to another household's private module data. For manual membership in the Supabase SQL Editor, specify `user_id`, `household_id` and `role` on the `public.household_members` row.
 
 - **Anyone signed in:** `household_context()` (own household, role, own members, `platformAdmin`, `invitesEnabled`), `profile_set_preferred_name(name)` (blank clears it), `invite_preview(code)`, `household_redeem_member_invite(code, preferred_name)`, `household_create_from_owner_invite(code, household_name, preferred_name)` and `household_leave()`.
 - **Household owners:** `household_rename(name)`, `household_create_member_invite()`, `household_list_invites()`, `household_revoke_invite(id)`, `household_set_role(user, role)` and `household_remove_member(user)`. A household always keeps an owner. When its last person leaves or is removed, it's switched off and its open invites are revoked.

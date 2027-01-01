@@ -34,6 +34,7 @@ async function backend(context: BrowserContext, initial: ImportantDate[] = [], o
     if (verb === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.pathname === '/auth/v1/user') return reply(authUser);
     if (table === 'household_session') return reply({ member: true, remaining_ms: 28_800_000 });
+    if (table === 'household_context') return reply(householdContext(user, true));
     if (table === 'household_is_member') return reply(true);
     if (table === 'important_dates') {
       if (!options.schemaReady) return reply({ code: 'PGRST205', message: 'Table not found' }, 404);
@@ -181,3 +182,4 @@ test('shows setup and offline states without keeping household dates visible', a
   await context.setOffline(false);
   await expect(page.getByRole('button', { name: /Edit Jamie/ })).toBeVisible();
 });
+import { householdContext } from '../../../hub/tests/mock-household';

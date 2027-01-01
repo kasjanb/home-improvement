@@ -113,6 +113,7 @@ function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateRespo
         const rpc = url.pathname.split('/').pop();
         if (rpc === 'household_is_member') return reply(member);
         if (rpc === 'household_session') return reply({ member, remaining_ms: 28_800_000 });
+        if (rpc === 'household_context') return reply(householdContext(me, member));
         if (rpc === 'todo_snapshot') {
           if (!member) return reply({ member: false, me, tasks: [], history: [], people: [] });
           return reply({
@@ -614,3 +615,4 @@ test('repeats an archived private task as a separate undated copy in Mine', asyn
     owner_id: people.alice.id, due_date: null, due_time: null, repeat_days: null, archived_at: null,
   });
 });
+import { householdContext } from '../../../hub/tests/mock-household';

@@ -1,6 +1,7 @@
 // Everything is stored per origin, so Home Hub can pick up what the separate apps saved on this device.
 export const authKey = 'home-hub-auth';
 export const themeKey = 'home-hub:theme';
+export const householdKey = (user: string) => `home-hub:household:${user}`;
 const returnKey = 'home-hub:return';
 const legacyAuth = ['todo-auth', 'shopping-list-pal-auth'];
 const legacyThemes = ['todo:theme', 'shopping-list-pal:theme'];
@@ -32,7 +33,7 @@ export function adoptLegacyStorage() {
   }
 }
 
-/** Keeps the module someone was heading to across the Google sign-in round trip. */
+/** Keeps the module or join link across the Google sign-in round trip. */
 export function saveReturnRoute() {
   try {
     if (location.hash) sessionStorage.setItem(returnKey, location.hash);

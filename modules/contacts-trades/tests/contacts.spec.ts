@@ -40,6 +40,7 @@ async function backend(context: BrowserContext, starting: Contact[] = fixtures) 
     if (method === 'OPTIONS' || url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers });
     if (url.pathname === '/auth/v1/user') return reply(authUser);
     if (url.pathname.endsWith('/household_session')) return reply({ member: state.approved, remaining_ms: 28_800_000 });
+    if (url.pathname.endsWith('/household_context')) return reply(householdContext(user, state.approved));
     if (url.pathname.endsWith('/household_is_member')) return reply(state.approved);
     if (url.pathname.endsWith('/current_household_id')) return reply(state.approved ? state.household : null);
     if (url.pathname.endsWith('/contacts_trades_contacts')) {
@@ -202,3 +203,4 @@ test('keeps each household’s saved directory apart and moves the pre-household
   await expect(page.getByRole('heading', { name: 'Northstar HR' })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Cedar Lane Surgery' })).toHaveCount(0);
 });
+import { householdContext } from '../../../hub/tests/mock-household';

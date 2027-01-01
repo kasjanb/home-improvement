@@ -207,6 +207,7 @@ function fakeHousehold({ spending = true, reports = true, householdId = randomUU
         if (request.method() === 'OPTIONS' || url.pathname === '/auth/v1/logout') return route.fulfill({ status: 204, headers });
         if (url.pathname.endsWith('/household_is_member')) return reply(who !== 'outsider');
         if (url.pathname.endsWith('/household_session')) return reply({ member: who !== 'outsider', remaining_ms: 28_800_000 });
+        if (url.pathname.endsWith('/household_context')) return reply(householdContext(id, who !== 'outsider'));
         if (url.pathname.endsWith('/shopping_snapshot')) {
           snapshotReads++;
           return reply(who === 'outsider'
@@ -1102,3 +1103,4 @@ test('fixes a duplicate and an item that wasn’t bought on a finished trip, kee
     await other.close();
   }
 });
+import { householdContext } from '../../../hub/tests/mock-household';

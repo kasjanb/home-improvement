@@ -25,7 +25,7 @@ export function readGoogleRedirectError() {
 
 export function approvalGate(member: boolean, resource: string) {
   return member ? null : {
-    message: `This Google account hasn’t been approved for ${resource}. Ask the owner to add it, then retry.`,
+    message: `This Google account hasn’t been approved for ${resource}. Ask your household owner for an invite link and open it in Home Hub.`,
     signOut: true,
     retry: true,
   };

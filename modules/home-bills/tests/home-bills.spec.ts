@@ -34,6 +34,7 @@ async function backend(context: BrowserContext, startingBills: Bill[] = [], opti
     if (verb === 'OPTIONS') return route.fulfill({ status: 204, headers });
     if (url.pathname === '/auth/v1/user') return reply(authUser);
     if (table === 'household_session') return reply({ member: true, remaining_ms: 28_800_000 });
+    if (table === 'household_context') return reply(householdContext(user, true));
     if (table === 'household_is_member') return reply(true);
     if (table === 'home_bills_payers_view') {
       if (!options.schemaReady) return reply({ code: 'PGRST202', message: 'Function not found' }, 404);
@@ -285,3 +286,4 @@ test('shows setup and offline states without displaying saved bill data', async 
   await context.setOffline(false);
   await expect(page.getByText('Rent', { exact: true })).toBeVisible();
 });
+import { householdContext } from '../../../hub/tests/mock-household';

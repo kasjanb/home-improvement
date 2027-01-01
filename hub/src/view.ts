@@ -1,11 +1,9 @@
 import { displaySettings } from '@home-improvement/shared/display';
 import { icon, svgIcon } from '@home-improvement/shared/icons';
 import type { ModuleDefinition } from '@home-improvement/shared/module';
+import { esc, field, submit } from './household-view';
 
 export const hubIcon = '<path d="m3 11 9-7 9 7M5 9.5V20h14V9.5"/><rect x="9" y="12" width="6" height="6" rx="1"/><path d="M12 12v6M9 15h6"/>';
-
-const escaped: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
-const esc = (value: string) => value.replace(/[&<>"']/g, char => escaped[char]);
 
 export function renderFrame(root: HTMLElement, modules: ModuleDefinition[]) {
   root.innerHTML = `
@@ -26,6 +24,8 @@ export function renderFrame(root: HTMLElement, modules: ModuleDefinition[]) {
         <ul class="drawer-links">
           <li><a href="#/" data-route="">${icon('home')} Main menu</a></li>
           ${modules.map(module => `<li data-module-link><a href="#/${module.id}" data-route="${module.id}">${svgIcon(module.icon)} ${esc(module.name)}</a></li>`).join('')}
+          <li id="hub-settings-link" hidden><a href="#/settings" data-route="settings">${icon('settings')} Settings</a></li>
+          <li id="hub-admin-link" hidden><a href="#/admin" data-route="admin">${icon('settings')} Admin</a></li>
         </ul>
       </nav>
       ${displaySettings()}
@@ -48,6 +48,11 @@ export function renderFrame(root: HTMLElement, modules: ModuleDefinition[]) {
         <p class="eyebrow">HOME HUB</p>
         <h2>Everything for home, in one place.</h2>
         <p id="hub-gate-message"></p>
+        <form id="hub-invite-paste" class="household-form" hidden>
+          ${field('Invite link', 'link', '', 'required autocomplete="off" autocapitalize="none" spellcheck="false"')}
+          <p class="error" role="alert" hidden>Paste a valid Home Hub invite link.</p>
+          ${submit('Open invite')}
+        </form>
         <div class="gate-actions">
           <button id="hub-signin" class="primary" type="button" hidden>Continue with Google</button>
           <button id="hub-retry" class="secondary" type="button" hidden>Retry</button>
@@ -70,6 +75,7 @@ export function renderFrame(root: HTMLElement, modules: ModuleDefinition[]) {
         </ul>
       </section>
       <p id="hub-loading" class="hub-panel" role="status" hidden></p>
+      <div id="hub-households" hidden></div>
       <div id="hub-module"></div>
     </main>`;
 }

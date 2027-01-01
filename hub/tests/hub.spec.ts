@@ -1,11 +1,22 @@
 import { devices, expect, test, type BrowserContext, type Page } from '@playwright/test';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
+import { householdContext, ourHome } from './mock-household';
 
 const headers = { 'access-control-allow-origin': '*', 'access-control-allow-headers': '*', 'access-control-allow-methods': '*' };
 const alice = '00000000-0000-4000-8000-000000000001';
 const outsider = '00000000-0000-4000-8000-000000000003';
 const output = process.env.HUB_SCREENSHOTS;
+const householdsOutput = process.env.HOUSEHOLDS_SCREENSHOTS;
+const code = 'eXample_Invite-Link123456789012345678901234';
+const orchard = { id: '00000000-0000-4000-8000-000000000012', name: 'The Orchard' };
+const createdAt = '2026-01-01T09:00:00Z';
+const expiresAt = '2026-01-08T09:00:00Z';
+
+async function householdPhoto(page: Page, name: string) {
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(page.viewportSize()!.width);
+  if (householdsOutput) await page.screenshot({ path: join(householdsOutput, name), animations: 'disabled', fullPage: true });
+}
 
 function session(userId: string, id = userId) {
   const expire = Math.floor(Date.now() / 1000) + 3600 * 24 * 365;
@@ -52,6 +63,10 @@ async function backend(context: BrowserContext, member = true, remaining: number
     calls.push(rpc);
     if (rpc === 'household_is_member') return reply(member);
     if (rpc === 'household_session') return reply({ member: state.member, remaining_ms: state.remaining });
+    if (rpc === 'household_context') {
+      const jwt = request.headers().authorization.split('.')[1];
+      return reply(householdContext(JSON.parse(Buffer.from(jwt, 'base64url').toString()).sub, state.member));
+    }
     if (rpc === 'todo_snapshot') {
       return reply({ member, me: alice, tasks: [], history: [], people: [{ id: alice, name: 'Alice Example' }] });
     }
@@ -67,6 +82,288 @@ async function backend(context: BrowserContext, member = true, remaining: number
 
 const openMenu = (page: Page) => page.getByRole('button', { name: 'Open menu' }).click();
 const heading = (page: Page) => page.locator('#hub-title');
+
+test('keeps the owner invite through Google sign-in and creates a household with a preferred name', async ({ context, page }) => {
+  const { state } = await backend(context, false);
+  let household: typeof orchard | null = null;
+  let args: unknown;
+  await context.route('https://hub-test.invalid/auth/v1/authorize**', route => route.fulfill({ contentType: 'text/html', body: '<p>Google</p>' }));
+  await context.route('https://hub-test.invalid/rest/v1/rpc/*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const name = route.request().url().split('/').at(-1);
+    const reply = (json: unknown) => route.fulfill({ json, headers });
+    if (name === 'household_context') return reply(householdContext(outsider, state.member, { household, invitesEnabled: true }));
+    if (name === 'invite_preview') {
+      expect(route.request().postDataJSON()).toEqual({ p_code: code });
+      return reply({ kind: 'owner', household_name: null });
+    }
+    if (name === 'household_create_from_owner_invite') {
+      args = route.request().postDataJSON();
+      household = orchard;
+      state.member = true;
+      return reply(orchard);
+    }
+    return route.fallback();
+  });
+  await page.goto(`./#/join/${code}`);
+  await expect(page.getByText('Sign in with Google to check this invite link.')).toBeVisible();
+  await page.getByRole('button', { name: 'Continue with Google' }).click();
+  await page.waitForURL('https://hub-test.invalid/auth/v1/authorize**');
+  await seed(context, { 'home-hub-auth': session(outsider) });
+  // Stand in for the OAuth completion without contacting a real Google account.
+  await page.goto('./?error=access_denied');
+  await expect(page).toHaveURL(new RegExp(`#/join/${code}$`));
+  await expect(page.getByRole('heading', { name: 'Name your household' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Household name' }).fill('The Orchard');
+  await page.getByRole('textbox', { name: 'Your preferred name' }).fill('Morgan');
+  await householdPhoto(page, 'join-phone.png');
+  await page.getByRole('button', { name: 'Create household' }).click();
+  await expect(page.locator('.tile:visible')).toHaveCount(6);
+  await expect(page).toHaveURL(/#\/$/);
+  expect(args).toEqual({ p_code: code, p_household_name: 'The Orchard', p_preferred_name: 'Morgan' });
+});
+
+test('pastes a member invite from the approval gate and handles a link that can no longer be redeemed', async ({ context, page }) => {
+  const { state } = await backend(context, false);
+  await seed(context, { 'home-hub-auth': session(outsider) });
+  let redeemable = false;
+  await context.route('https://hub-test.invalid/rest/v1/rpc/*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const name = route.request().url().split('/').at(-1);
+    const reply = (json: unknown) => route.fulfill({ json, headers });
+    if (name === 'household_context') return reply(householdContext(outsider, state.member, {
+      household: state.member ? orchard : null, role: state.member ? 'member' : null, invitesEnabled: true,
+    }));
+    if (name === 'invite_preview') return reply({ kind: 'member', household_name: orchard.name });
+    if (name === 'household_redeem_member_invite') {
+      expect(route.request().postDataJSON()).toEqual({ p_code: code, p_preferred_name: 'Morgan' });
+      state.member = redeemable;
+      return reply(redeemable ? orchard : null);
+    }
+    return route.fallback();
+  });
+  await page.goto('./');
+  await expect(page.getByText(/Ask your household owner for an invite link/)).toBeVisible();
+  const link = page.getByRole('textbox', { name: 'Invite link' });
+  await link.fill(`https://example.com/#/join/${code}`);
+  await page.getByRole('button', { name: 'Open invite' }).click();
+  await expect(page.getByRole('alert')).toHaveText(/Paste a valid Home Hub invite link/);
+  await link.fill(new URL(`./#/join/${code}`, page.url()).href);
+  await page.getByRole('button', { name: 'Open invite' }).click();
+  await expect(page.getByRole('heading', { name: 'Join The Orchard' })).toBeVisible();
+  await page.getByRole('textbox', { name: 'Your preferred name' }).fill('Morgan');
+  await page.getByRole('button', { name: 'Join household' }).click();
+  await expect(page.getByRole('alert')).toHaveText(/This invite link doesn’t work/);
+  redeemable = true;
+  await page.reload();
+  await page.getByRole('textbox', { name: 'Your preferred name' }).fill('Morgan');
+  await page.getByRole('button', { name: 'Join household' }).click();
+  await expect(page.locator('.tile:visible')).toHaveCount(6);
+  await page.goto('./#/settings');
+  await expect(page.getByText('The Orchard', { exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Leave household' })).toBeEnabled();
+  await expect(page.getByRole('button', { name: 'Rename household' })).toHaveCount(0);
+});
+
+test('owner Settings updates names and manages one-time invites while protecting the last owner', async ({ context, page }) => {
+  await backend(context);
+  await seed(context, { 'home-hub-auth': session(alice) });
+  let name = 'Our home';
+  let preferred: string | null = null;
+  let inviteStatus: 'open' | 'revoked' | null = null;
+  let memberRole: 'member' | 'owner' = 'member';
+  await context.route('https://hub-test.invalid/rest/v1/rpc/*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const rpc = route.request().url().split('/').at(-1);
+    const reply = (json: unknown) => route.fulfill({ json, headers });
+    const args = route.request().postDataJSON();
+    const display = preferred ?? 'Alice Example';
+    if (rpc === 'household_context') return reply(householdContext(alice, true, {
+      household: { id: ourHome, name },
+      me: { id: alice, preferred_name: preferred, display_name: display },
+      members: [
+        { id: alice, display_name: display, role: 'owner', joined_at: createdAt, me: true },
+        { id: outsider, display_name: 'Morgan Garden', role: memberRole, joined_at: createdAt, me: false },
+      ],
+      invitesEnabled: true,
+    }));
+    if (rpc === 'profile_set_preferred_name') {
+      preferred = args.p_name || null;
+      return reply(preferred ?? 'Alice Example');
+    }
+    if (rpc === 'household_rename') {
+      name = args.p_name;
+      return reply({ id: ourHome, name });
+    }
+    if (rpc === 'household_list_invites') {
+      return reply(inviteStatus ? [{ id: 'invite', status: inviteStatus, created_at: createdAt, expires_at: expiresAt, created_by_name: display }] : []);
+    }
+    if (rpc === 'household_create_member_invite') {
+      inviteStatus = 'open';
+      return reply({ id: 'invite', code, expires_at: expiresAt });
+    }
+    if (rpc === 'household_revoke_invite') {
+      expect(args).toEqual({ p_invite: 'invite' });
+      inviteStatus = 'revoked';
+      return reply(null);
+    }
+    if (rpc === 'household_set_role') {
+      expect(args).toEqual({ p_user: outsider, p_role: 'owner' });
+      memberRole = 'owner';
+      return reply(null);
+    }
+    return route.fallback();
+  });
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('./');
+  await expect(page.locator('.tile:visible')).toHaveCount(6);
+  await openMenu(page);
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  const settings = page.locator('#hub-households');
+  await expect(settings.getByRole('button', { name: 'Leave household' })).toBeDisabled();
+  await expect(settings.getByRole('button', { name: 'Make member' })).toBeDisabled();
+  await settings.getByRole('textbox', { name: 'Preferred name' }).fill('Allie');
+  await settings.getByRole('button', { name: 'Save your name' }).click();
+  await expect(settings.getByText('Allie (you)')).toBeVisible();
+  await settings.getByRole('textbox', { name: 'Household name' }).fill('Willow Cottage');
+  await settings.getByRole('button', { name: 'Rename household' }).click();
+  await expect(settings.getByRole('status')).toHaveText('Household renamed.');
+  await householdPhoto(page, 'settings-phone.png');
+  await settings.getByRole('button', { name: 'Make owner' }).click();
+  await expect(settings.getByRole('button', { name: 'Leave household' })).toBeEnabled();
+  await settings.getByRole('button', { name: 'Create member invite' }).click();
+  await expect(settings.getByRole('textbox', { name: 'Invite link' })).toHaveValue(new URL(`./#/join/${code}`, page.url()).href);
+  await page.reload();
+  await expect(settings.getByRole('button', { name: 'Revoke invite' })).toBeVisible();
+  await expect(settings.getByRole('textbox', { name: 'Invite link' })).toHaveCount(0);
+  await settings.getByRole('button', { name: 'Revoke invite' }).click();
+  await expect(settings.getByText('revoked', { exact: true })).toBeVisible();
+});
+
+test('clears previous household caches and queued work before opening a module in the new household', async ({ context, page }) => {
+  await backend(context);
+  const oldCache = `todo:lists:${alice}`;
+  const marker = `home-hub:household:${alice}`;
+  await seed(context, { 'home-hub-auth': session(alice), [marker]: ourHome, [oldCache]: JSON.stringify({
+    snapshot: { member: true, me: alice, tasks: [], history: [], people: [] }, toggles: [{ task: 'old-task', done: true }],
+  }) });
+  const calls: string[] = [];
+  await context.route('https://hub-test.invalid/rest/v1/rpc/*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const rpc = route.request().url().split('/').at(-1)!;
+    calls.push(rpc);
+    if (rpc === 'household_context') return route.fulfill({ json: householdContext(alice, true, { household: orchard }), headers });
+    if (rpc === 'todo_snapshot') {
+      expect(await page.evaluate(key => localStorage.getItem(key), oldCache)).toBeNull();
+      return route.fulfill({ json: { member: true, household_id: orchard.id, me: alice, tasks: [], history: [], people: [] }, headers });
+    }
+    return route.fallback();
+  });
+  await page.goto('./#/todo');
+  await expect(page.getByText('Up to date')).toBeVisible();
+  expect(await page.evaluate(key => localStorage.getItem(key), marker)).toBe(orchard.id);
+  expect(calls).not.toContain('todo_set_done');
+});
+
+test('platform admin opens the menu, restores a recipe and purges only eligible deletions', async ({ context, page }) => {
+  await backend(context, false);
+  await seed(context, { 'home-hub-auth': session(alice), 'home-hub:theme': 'dark' });
+  let restored = false;
+  let purged = false;
+  await context.route('https://hub-test.invalid/rest/v1/rpc/*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const rpc = route.request().url().split('/').at(-1);
+    const reply = (json: unknown) => route.fulfill({ json, headers });
+    if (rpc === 'household_context') return reply(householdContext(alice, false, { platformAdmin: true }));
+    if (rpc === 'platform_recipes') {
+      expect(route.request().postDataJSON()).toEqual({ p_include_deleted: true });
+      return reply([
+        { id: 'recent', title: 'Potato soup', household_name: 'Our home', deleted_at: restored ? null : createdAt, purgeable: false },
+        ...(purged ? [] : [{ id: 'old', title: 'Old pie', household_name: orchard.name, deleted_at: createdAt, purgeable: true }]),
+      ]);
+    }
+    if (rpc === 'platform_restore_recipe') {
+      expect(route.request().postDataJSON()).toEqual({ p_recipe: 'recent' });
+      restored = true;
+      return reply(null);
+    }
+    if (rpc === 'platform_purge_recipes') {
+      purged = true;
+      return reply(1);
+    }
+    return route.fallback();
+  });
+  page.on('dialog', dialog => dialog.accept());
+  await page.goto('./');
+  await expect(page.getByText(/Ask your household owner for an invite link/)).toBeVisible();
+  await openMenu(page);
+  await page.getByRole('link', { name: 'Admin', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Admin menu' })).toBeVisible();
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await expect(page.locator('#hub-households').getByRole('link')).toHaveText([
+    /Households/, /Owner invites/, /Deleted recipes/, /Platform settings/, /Audit log/,
+  ]);
+  await householdPhoto(page, 'admin-menu-phone.png');
+  await page.getByRole('link', { name: /Deleted recipes/ }).click();
+  const recipes = page.locator('#hub-households');
+  await recipes.getByRole('listitem').filter({ hasText: 'Potato soup' }).getByRole('button', { name: 'Restore recipe' }).click();
+  await expect(recipes.getByRole('status')).toHaveText('Recipe restored.');
+  await expect(recipes.getByText('Potato soup')).toHaveCount(0);
+  await recipes.getByRole('button', { name: 'Purge eligible recipes' }).click();
+  await expect(recipes.getByRole('status')).toHaveText('1 recipe permanently purged.');
+  await expect(recipes.getByRole('button', { name: 'Purge eligible recipes' })).toBeDisabled();
+});
+
+test('household owners cannot see or deep-link into Admin without platform privileges', async ({ context, page }) => {
+  const { calls } = await backend(context);
+  await seed(context, { 'home-hub-auth': session(alice) });
+  await page.goto('./#/admin/households');
+  await expect(page.getByText('This page is only available to the platform admin.')).toBeVisible();
+  await openMenu(page);
+  await expect(page.getByRole('dialog').getByRole('link', { name: 'Admin', exact: true })).toHaveCount(0);
+  expect(calls.filter(rpc => rpc.startsWith('platform_'))).toEqual([]);
+});
+
+test('admin can prepare an owner invite with rollout off and save caps without changing the switch', async ({ context, page }) => {
+  await backend(context);
+  await seed(context, { 'home-hub-auth': session(alice) });
+  const platform = { multi_household_enabled: false, daily_receipt_scan_cap: 5, daily_card_scan_cap: 3, dictionary_min_households: 3 };
+  let inviteNote: string | null = null;
+  await context.route('https://hub-test.invalid/rest/v1/rpc/*', async route => {
+    if (route.request().method() !== 'POST') return route.fallback();
+    const rpc = route.request().url().split('/').at(-1)!;
+    const reply = (json: unknown) => route.fulfill({ json, headers });
+    const args = route.request().postDataJSON();
+    if (rpc === 'household_context') return reply(householdContext(alice, true, { platformAdmin: true }));
+    if (rpc === 'platform_list_invites') return reply(inviteNote === null ? [] : [
+      { id: 'owner-invite', note: inviteNote, status: 'open', created_at: createdAt, expires_at: expiresAt },
+    ]);
+    if (rpc === 'platform_create_owner_invite') {
+      expect(args).toEqual({ p_note: 'For Morgan' });
+      inviteNote = args.p_note;
+      return reply({ id: 'owner-invite', code, expires_at: expiresAt });
+    }
+    if (rpc === 'platform_get_settings') return reply(platform);
+    if (rpc === 'platform_update_settings') {
+      expect(args).toEqual({ p_daily_receipt_scan_cap: 6 });
+      platform.daily_receipt_scan_cap = args.p_daily_receipt_scan_cap;
+      return reply(platform);
+    }
+    return route.fallback();
+  });
+  await page.goto('./#/admin/owner-invites');
+  await page.getByRole('textbox', { name: 'Note (optional, admin only)' }).fill('For Morgan');
+  await page.getByRole('button', { name: 'Create owner invite' }).click();
+  await expect(page.getByRole('textbox', { name: 'Invite link' })).toHaveValue(new URL(`./#/join/${code}`, page.url()).href);
+  await expect(page.getByText('For Morgan', { exact: true })).toBeVisible();
+  await page.getByRole('link', { name: /Admin menu/ }).click();
+  await page.getByRole('link', { name: /Platform settings/ }).click();
+  await expect(page.getByRole('checkbox', { name: 'Enable multiple households' })).not.toBeChecked();
+  await page.getByRole('spinbutton', { name: 'Daily receipt scan cap' }).fill('6');
+  await page.getByRole('button', { name: 'Save platform settings' }).click();
+  await expect(page.locator('#hub-households').getByRole('status')).toHaveText('Platform settings saved.');
+  await expect(page.getByRole('checkbox', { name: 'Enable multiple households' })).not.toBeChecked();
+});
 
 test('opens on a main menu and switches modules from the slide-out menu', async ({ context, page }) => {
   await backend(context);
@@ -87,7 +384,7 @@ test('opens on a main menu and switches modules from the slide-out menu', async 
 
   await openMenu(page);
   const menu = page.getByRole('dialog', { name: 'Home Hub' });
-  await expect(menu.getByRole('link')).toHaveText(['Main menu', 'Shopping List Pal', 'To Do', 'Home Bills', 'Contacts & Trades', 'Important Dates', 'Meal Planner']);
+  await expect(menu.getByRole('link')).toHaveText(['Main menu', 'Shopping List Pal', 'To Do', 'Home Bills', 'Contacts & Trades', 'Important Dates', 'Meal Planner', 'Settings']);
   await expect(menu.getByRole('link', { name: 'To Do' })).toHaveAttribute('aria-current', 'page');
   await expect(menu.getByText('Signed in as alice@example.com')).toBeVisible();
   await menu.locator('summary').click();

@@ -49,3 +49,28 @@ p.hub-panel { padding: 14px 16px; color: var(--muted); }
 .drawer-account p:not(.error) { color: var(--muted); font-size: .82rem; margin-bottom: 8px; overflow-wrap: anywhere; }
 .drawer-account .secondary { width: 100%; }
 .drawer-account .error { margin: 8px 0 0; }
+
+.household-screen, #hub-invite-paste { overflow-wrap: anywhere; }
+.household-screen .hub-panel { padding: 18px; }
+.household-screen .hub-panel h2 { font-size: clamp(1.4rem, 5vw, 1.75rem); }
+.household-form { display: grid; gap: 10px; justify-items: start; margin: 10px 0 14px; }
+.household-form label { width: 100%; }
+.household-form input, .invite-result input { margin-top: 4px; }
+.household-screen small { color: var(--muted); }
+.household-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.household-list li, .household-record, .invite-result { border-radius: 12px; padding: 12px; background: var(--soft); }
+.household-list li { display: grid; gap: 4px; justify-items: start; }
+.household-list .gate-actions { margin-top: 4px; }
+.household-list details { min-width: 0; max-width: 100%; }
+.household-list summary, .household-record summary { cursor: pointer; }
+.household-list pre { white-space: pre-wrap; margin: 8px 0 0; font-size: .82rem; }
+.household-record { margin-top: 8px; }
+.household-record summary { min-height: 28px; }
+.household-record .household-list li { background: var(--paper); }
+.invite-status { text-transform: capitalize; }
+.invite-result { margin-top: 12px; }
+.invite-result .gate-actions { margin-top: 8px; }
+.household-screen a:not(.tile) { color: var(--action); }
+.admin-back { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: 8px; }
+.check-field { display: flex; align-items: center; gap: 8px; min-height: 44px; }
+.check-field input { width: 20px; height: 20px; min-height: auto; margin: 0; accent-color: var(--action); }
