@@ -207,6 +207,7 @@ function fakeHousehold({ spending = true, reports = true, householdId = randomUU
         if (url.pathname.endsWith('/household_is_member')) return reply(who !== 'outsider');
         if (url.pathname.endsWith('/household_session')) return reply({ member: who !== 'outsider', remaining_ms: 28_800_000 });
         if (url.pathname.endsWith('/household_context')) return reply(householdContext(id, who !== 'outsider'));
+        if (url.pathname.endsWith('/important_dates_settings')) return reply([{ bank_holiday_region: 'england-and-wales' }]);
         if (url.pathname.endsWith('/shopping_snapshot')) {
           snapshotReads++;
           return reply(who === 'outsider'

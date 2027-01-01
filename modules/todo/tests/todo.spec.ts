@@ -113,6 +113,7 @@ function fakeHousehold(options: { waitingForMigration?: boolean; loseCreateRespo
         if (rpc === 'household_is_member') return reply(member);
         if (rpc === 'household_session') return reply({ member, remaining_ms: 28_800_000 });
         if (rpc === 'household_context') return reply(householdContext(me, member));
+        if (url.pathname.endsWith('/important_dates_settings')) return reply([{ bank_holiday_region: 'england-and-wales' }]);
         if (rpc === 'todo_snapshot') {
           if (!member) return reply({ member: false, me, tasks: [], history: [], people: [] });
           return reply({
